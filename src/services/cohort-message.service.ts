@@ -2,6 +2,7 @@ import { LIGHTHOUSE_AUDIT_ACTIONS } from '../constants/audit-action';
 import { NOTIFICATION_TYPES } from '../constants/notification-type';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../middleware/error.middleware';
 import type { CohortParticipantCheckinsQuery, SendCohortMessageInput } from '../validators/cohort-message.validators';
+import { isCohortArchived } from './cohort-focus.service';
 import { COMMENT_AUTHOR_ROLES } from './comment-author-role';
 import { prisma } from './database/prisma.service';
 import { notificationEventService } from './notification-event.service';
@@ -27,7 +28,7 @@ const mapPerson = (user: { id: number; nickname: string | null; contacts: { phot
 const assertCoach = async (programId: number, cohortId: number, actorId: number) => {
   const cohort = await prisma.cohorts.findFirst({
     where: { id: cohortId, program_id: programId, program: { organization: { status: 'active', organization_members: { some: { user_id: actorId } } } } },
-    select: { id: true, display_name: true, archived_at: true }
+    select: { id: true, display_name: true, status: true, archived_at: true }
   });
   if (!cohort) throw new ForbiddenError('無權限操作此場次');
   return cohort;
@@ -157,7 +158,7 @@ type SendOutcome = { created: boolean; item: PracticeCommentFeedItem };
  */
 const sendMessage = async (programId: number, cohortId: number, actorId: number, userId: number, input: SendCohortMessageInput): Promise<SendOutcome> => {
   const cohort = await assertCoach(programId, cohortId, actorId);
-  if (cohort.archived_at) throw new ConflictError('本期已封存，內容目前為唯讀');
+  if (isCohortArchived(cohort)) throw new ConflictError('本期已封存，內容目前為唯讀');
   await assertParticipant(cohortId, userId);
   const practice = await assertPractice(cohortId, userId, input.practiceId);
   const checkinId = input.checkinId ?? null;

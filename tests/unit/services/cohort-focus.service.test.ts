@@ -74,11 +74,22 @@ describe('cohortFocusService.get', () => {
     await expect(cohortFocusService.get(2, 8, 42)).rejects.toBeInstanceOf(ForbiddenError);
   });
 
+  it.each([
+    ['status archived', { status: 'archived', archived_at: null }],
+    ['archived_at recorded', { status: 'published', archived_at: new Date('2026-07-01T00:00:00Z') }]
+  ])('lists nothing for an archived cohort (%s) — archived practices are no longer in progress (FR-001, TP-038)', async (_label, state) => {
+    prismaMock.cohorts.findFirst.mockResolvedValue({ id: 8, ...state, program: { organization: { timezone: 'Asia/Taipei' } } } as never);
+    const result = await cohortFocusService.get(2, 8, 42, new Date('2026-07-22T17:00:00Z'));
+    expect(result.items).toEqual([]);
+    expect(result.timezone).toBe('Asia/Taipei');
+    expect(prismaMock.practices.findMany).not.toHaveBeenCalled();
+  });
+
   it('orders no_recent first (oldest first), then recent_progress (newest event first), applies the org-timezone date window, and counts visible comments per practice', async () => {
     // 2026-07-22T17:00Z = 2026-07-23 01:00 in Taipei
     const now = new Date('2026-07-22T17:00:00Z');
     const since = (ms: number): Date => new Date(now.getTime() - ms);
-    prismaMock.cohorts.findFirst.mockResolvedValue({ id: 8, program: { organization: { timezone: 'Asia/Taipei' } } } as never);
+    prismaMock.cohorts.findFirst.mockResolvedValue({ id: 8, status: 'published', archived_at: null, program: { organization: { timezone: 'Asia/Taipei' } } } as never);
     prismaMock.practices.findMany
       .mockResolvedValueOnce([
         practice(31, 77, '2026-07-01', '2026-08-01'),

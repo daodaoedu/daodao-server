@@ -6,7 +6,7 @@ import { cohortMessageService } from '@/services/cohort-message.service';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '@/middleware/error.middleware';
 
 const SUBMISSION = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b';
-const cohort = { id: 8, display_name: '2026 春季共學期', archived_at: null };
+const cohort = { id: 8, display_name: '2026 春季共學期', status: 'published', archived_at: null };
 const enrollment = { user: { id: 77, nickname: '小島', contacts: { photo_url: 'a.png' } } };
 const practice = { id: 31, external_id: '3f2b1c4e-8a9d-4e5f-9b6a-1c2d3e4f5a6b', title: '自訂', start_date: null, end_date: null, practice_templates: { title: '每天寫下一件小事' } };
 const createdComment = (targetType: string, targetId: number, content = '加油') => ({
@@ -161,6 +161,14 @@ describe('cohortMessageService', () => {
       prismaMock.cohorts.findFirst.mockResolvedValue({ ...cohort, archived_at: new Date('2026-07-01T00:00:00Z') } as never);
       await expect(cohortMessageService.sendMessage(2, 8, 42, 77, { practiceId: 31, body: '加油', submissionId: SUBMISSION })).rejects.toBeInstanceOf(ConflictError);
       expect(prismaMock.comments.create).not.toHaveBeenCalled();
+    });
+
+    it('409s when the cohort status is archived even if archived_at was not recorded (TP-034)', async () => {
+      givenCoachParticipantPractice();
+      prismaMock.cohorts.findFirst.mockResolvedValue({ ...cohort, status: 'archived', archived_at: null } as never);
+      await expect(cohortMessageService.sendMessage(2, 8, 42, 77, { practiceId: 31, body: '加油', submissionId: SUBMISSION })).rejects.toBeInstanceOf(ConflictError);
+      expect(prismaMock.comments.create).not.toHaveBeenCalled();
+      expect(prismaMock.cohort_messages.create).not.toHaveBeenCalled();
     });
   });
 });

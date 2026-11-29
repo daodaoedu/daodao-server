@@ -16,6 +16,10 @@ const RECENT_WINDOW = 24 * HOUR;
 const MONTH = 720 * HOUR;
 const EXCLUDED_PRACTICE_STATUSES = ['archived', 'draft'];
 
+/** 場次封存：status 與 archived_at 任一成立即視為封存（封存動作兩者一起寫，PATCH 與舊資料可能只有其一） */
+export const isCohortArchived = (cohort: { status: string | null; archived_at: Date | null }): boolean =>
+  cohort.status === 'archived' || cohort.archived_at !== null;
+
 export type FocusReason = 'no_recent_checkin' | 'recent_progress';
 export type FocusEventKind = 'first_checkin' | 'return_after_break' | 'month_milestone';
 export interface FocusCheckin { id: number; createdAt: Date; checkinDate: Date }
@@ -98,11 +102,13 @@ const dateOnly = (value: Date | null): string | null => (value ? value.toISOStri
 const get = async (programId: number, cohortId: number, actorId: number, now = new Date()) => {
   const cohort = await prisma.cohorts.findFirst({
     where: { id: cohortId, program_id: programId, program: { organization: { status: 'active', organization_members: { some: { user_id: actorId } } } } },
-    select: { id: true, program: { select: { organization: { select: { timezone: true } } } } }
+    select: { id: true, status: true, archived_at: true, program: { select: { organization: { select: { timezone: true } } } } }
   });
   if (!cohort) throw new ForbiddenError('無權限查看此場次焦點');
   const timezone = cohort.program?.organization?.timezone || 'Asia/Taipei';
   const today = localDate(now, timezone);
+  // 封存場次的實踐不再是進行中（FR-001／Q-002）：焦點為空，歷史與成果仍可讀
+  if (isCohortArchived(cohort)) return { evaluatedAt: now, timezone, items: [] };
 
   const practices = await prisma.practices.findMany({
     where: {
