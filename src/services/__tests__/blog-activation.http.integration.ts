@@ -1,5 +1,6 @@
 // Fail closed before loading application modules outside the owned disposable runner.
-require("../../../tests/integration/auth/__tests__/oauth-environment.cjs");
+import "../../../tests/integration/auth/__tests__/oauth-environment.cjs";
+import type { Prisma, cohorts } from "../../../generated/prisma";
 import "../../config/openapi-registry";
 import express from "express";
 import http from "node:http";
@@ -560,10 +561,11 @@ it("attributes an actual publication transition from the locked transaction stat
 		release = resolve;
 	});
 	let held = false;
-	const original = prisma.cohorts.findFirst.bind(prisma.cohorts);
+	const delegate: { findFirst(args?: Prisma.cohortsFindFirstArgs): Promise<cohorts | null> } = prisma.cohorts;
+	const original = delegate.findFirst.bind(delegate);
 	const spy = jest
-		.spyOn(prisma.cohorts, "findFirst")
-		.mockImplementation((args: any) => {
+		.spyOn(delegate, "findFirst")
+		.mockImplementation((args) => {
 			if (
 				args?.where?.id === cohort.id &&
 				args?.select?.cohort_sessions &&
@@ -574,9 +576,9 @@ it("attributes an actual publication transition from the locked transaction stat
 					ready();
 					await gate;
 					return row;
-				}) as any;
+				});
 			}
-			return original(args) as any;
+			return original(args);
 		});
 	try {
 		const first = request(server)
@@ -704,28 +706,19 @@ it("keeps one operator snapshot when an older writer commits during the export",
 	});
 	await inserted;
 	let held = false;
-	const observe = (db: any) =>
-		new Proxy(db, {
-			get(target, key) {
-				if (key === "$queryRaw")
-					return async (...args: any[]) => {
-						const result = await Reflect.apply(target.$queryRaw, target, args);
-						if (!held) {
-							held = true;
-							readerReady();
-							await readGate;
-						}
-						return result;
-					};
-				const value = Reflect.get(target, key);
-				return typeof value === "function" ? value.bind(target) : value;
+	const client = prisma.$extends({
+		query: {
+			async $queryRaw({ args, query }) {
+				const result = await query(args);
+				if (!held) {
+					held = true;
+					readerReady();
+					await readGate;
+				}
+				return result;
 			},
-		});
-	const client = {
-		$queryRaw: observe(prisma).$queryRaw,
-		$transaction: (callback: any, options: any) =>
-			prisma.$transaction(async (tx) => callback(observe(tx)), options),
-	};
+		},
+	});
 	try {
 		const options = {
 			registeredSince: new Date(Date.now() - 86400000).toISOString(),

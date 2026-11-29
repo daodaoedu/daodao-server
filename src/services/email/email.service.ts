@@ -12,7 +12,6 @@ import { isValidEmail } from '../../utils/sanitize';
 import {
   createEmailLog,
   hasEmailBeenSent,
-  recordEmailOpen,
   recordSkippedEmail,
   resolveUserIdByEmail,
   updateEmailLogStatus,
@@ -24,7 +23,7 @@ import {
   verificationDescriptor,
   welcomeLetterDescriptor,
 } from './template-descriptors';
-import type { EmailTemplateContent, WelcomeEmailData } from '../../types/email';
+import type { ContactEmailData, EmailTemplateContent, MarathonEmailData, VerificationEmailData, WelcomeEmailData } from '../../types/email';
 import { EMAIL_TYPES } from '../../types/email';
 import type { EmailTypeValue } from '../../types/email';
 import { EMAIL_ERROR_CODES, getErrorMessage } from '../../constants/errors';
@@ -40,10 +39,18 @@ export interface EmailSendOptions {
   replyTo?: string;
   cc?: string[];
   bcc?: string[];
-  attachments?: any[];
+  attachments?: nodemailer.SendMailOptions['attachments'];
   /** 追蹤 Token，若提供則自動在 </body> 前注入 1x1 tracking pixel */
   trackingToken?: string;
 }
+
+type BulkRecipients<T> = { email: string; data: T }[];
+type BulkEmailBatch =
+  | [BulkRecipients<WelcomeEmailData>, 'welcome']
+  | [BulkRecipients<VerificationEmailData>, 'verification']
+  | [BulkRecipients<ContactEmailData>, 'contact']
+  | [BulkRecipients<MarathonEmailData>, 'marathon']
+  | [BulkRecipients<unknown>, 'custom'];
 
 export interface EmailSendResult {
   /** 後台停用該類型模板時為 true（daodao#236 AC-02），信沒有寄出但已記錄 */
@@ -87,7 +94,7 @@ export class EmailService {
   private templateService: EmailTemplateService;
   private logger?: Logger;
   private stats: EmailServiceStats;
-  private isConfigured: boolean = false;
+  private isConfigured = false;
 
   constructor(templateService: EmailTemplateService, logger?: Logger) {
     this.templateService = templateService;
@@ -593,7 +600,7 @@ export class EmailService {
       replyTo?: string;
       cc?: string[];
       bcc?: string[];
-      attachments?: any[];
+      attachments?: EmailSendOptions['attachments'];
     }
   ): Promise<EmailSendResult> {
     return this.sendEmail({
@@ -608,15 +615,14 @@ export class EmailService {
    * 批量發送郵件
    */
   async sendBulkEmail(
-    recipients: { email: string; data: any }[],
-    templateType: 'welcome' | 'verification' | 'contact' | 'marathon' | 'custom',
-    customTemplate?: { subject: string; html: string }
+    ...[recipients, templateType, customTemplate]: [...BulkEmailBatch, customTemplate?: EmailTemplateContent]
   ): Promise<{ success: number; failed: number; results: EmailSendResult[] }> {
     const results: EmailSendResult[] = [];
     let success = 0;
     let failed = 0;
 
-    for (const recipient of recipients) {
+    for (const index of recipients.keys()) {
+      const { email } = recipients[index];
       let template: EmailTemplateContent | null;
 
       if (templateType === 'custom' && customTemplate) {
@@ -626,29 +632,29 @@ export class EmailService {
         switch (templateType) {
           case 'welcome':
             template = await this.resolveOrSkip(
-              welcomeLetterDescriptor(recipient.data),
-              recipient.data,
+              welcomeLetterDescriptor(recipients[index].data),
+              recipients[index].data,
               {
-                to: recipient.email,
+                to: email,
                 emailType: EMAIL_TYPES.WELCOME_LETTER,
                 subject: '【島島阿學】歡迎來到島島阿學！',
               }
             );
             break;
           case 'verification':
-            template = await this.resolveOrSkip(verificationDescriptor, recipient.data, {
-              to: recipient.email,
+            template = await this.resolveOrSkip(verificationDescriptor, recipients[index].data, {
+              to: email,
               emailType: EMAIL_TYPES.AUTH_EMAIL_VERIFY,
               subject: '【島島阿學】驗證您的電子郵件',
             });
             break;
           case 'contact':
             // 聯絡信沒有對應的後台模板（email_templates 無此 slug），維持程式碼模板
-            template = this.templateService.generateContactEmail(recipient.data);
+            template = this.templateService.generateContactEmail(recipients[index].data);
             break;
           case 'marathon':
-            template = await this.resolveOrSkip(marathonDescriptor, recipient.data, {
-              to: recipient.email,
+            template = await this.resolveOrSkip(marathonDescriptor, recipients[index].data, {
+              to: email,
               emailType: EMAIL_TYPES.MARATHON,
               subject: '【島島阿學】馬拉松報名成功確認',
             });
@@ -667,7 +673,7 @@ export class EmailService {
       }
 
       const result = await this.sendEmail({
-        to: recipient.email,
+        to: email,
         subject: template.subject,
         html: template.html
       });

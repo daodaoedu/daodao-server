@@ -53,18 +53,20 @@ const getAuthOptions = (): AuthOptions | null => {
  * 序列化用戶
  * 將用戶物件轉換為可存儲的標識符
  */
-passport.serializeUser((user: any, done) => {
-  loggerService.debug('SerializeUser', { id: user.external_id || user.id, type: user.external_id ? 'user' : 'temp' });
+passport.serializeUser((sessionUser, done) => {
+  const user = sessionUser as AnyUser;
+  const externalId = 'external_id' in user ? user.external_id : undefined;
+  loggerService.debug('SerializeUser', { id: externalId || user.id, type: externalId ? 'user' : 'temp' });
 
   // 優先檢查是否為 PostgreSQL 正式用戶（有 external_id）
-  if (user.external_id) {
+  if (externalId) {
     // PostgreSQL 正式用戶 - external_id 是 UUID 字串
-    done(null, { id: user.external_id, type: 'user' });
+    done(null, { id: externalId, type: 'user' });
   } else {
     // 其他用戶類型（temp_users 等）
-    const userId = getUserId(user as AnyUser);
+    const userId = getUserId(user);
     if (userId) {
-      const userType = getUserType(user as AnyUser);
+      const userType = getUserType(user);
       if (userType !== 'unknown') {
         // temp_users 的 ID 保持為數字字串
         done(null, { id: String(userId), type: userType });
@@ -103,7 +105,7 @@ passport.deserializeUser(async (sessionData: { id: string; type: 'temp' | 'user'
       });
     }
 
-    loggerService.debug('DeserializeUser result', { found: !!foundUser, id: foundUser ? (foundUser as any).id : null, type: sessionData.type });
+    loggerService.debug('DeserializeUser result', { found: !!foundUser, id: foundUser?.id ?? null, type: sessionData.type });
     done(null, foundUser as unknown as Express.User);
   } catch (error) {
     loggerService.error('DeserializeUser error', { error: error instanceof Error ? error.message : String(error) });

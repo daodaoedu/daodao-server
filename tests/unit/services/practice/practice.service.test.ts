@@ -178,10 +178,19 @@ describe('Practice Service', () => {
   });
 
   describe('findById', () => {
-    it('should retrieve practice by ID successfully', async () => {
+    it.each([
+      { viewer: undefined, shared: false, visible: false },
+      { viewer: 2, shared: false, visible: false },
+      { viewer: 1, shared: false, visible: true },
+      { viewer: undefined, shared: true, visible: true },
+      { viewer: 2, shared: true, visible: true },
+    ])('returns the correct expectation for viewer=$viewer and shared=$shared', async ({ viewer, shared, visible }) => {
       const mockPractice = {
         id: 1,
         external_id: 'test-practice-uuid',
+        user_id: 1,
+        expected_outcome: 'Understand a podcast',
+        expected_outcome_shared: shared,
         title: 'Test Practice',
         practice_action: '閱讀技術書籍',
         start_date: new Date('2025-01-01'),
@@ -214,8 +223,10 @@ describe('Practice Service', () => {
       prismaMock.practice_checkins.groupBy.mockResolvedValue([]);
       prismaMock.entity_resources.findMany.mockResolvedValue([]);
 
-      const result = await findById(1);
+      const result = await findById(1, viewer);
 
+      expect(result.data.expectedOutcome).toBe(visible ? 'Understand a podcast' : undefined);
+      expect(result.data.expectedOutcomeShared).toBe(visible ? shared : undefined);
       expect(result.success).toBe(true);
       expect(result.data.id).toBe('test-practice-uuid');
       expect(result.data.title).toBe('Test Practice');

@@ -178,6 +178,7 @@ export class PracticeController {
    * GET /api/v1/practices/:id
    */
   getPractice = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'private, no-store');
     const practiceId = await validateAndConvertPracticeId(req.params.id);
     const userId = req.user?.id;
 

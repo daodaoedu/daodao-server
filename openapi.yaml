@@ -855,6 +855,12 @@ components:
     PracticeEntity:
       type: object
       properties:
+        expectedOutcome:
+          type: string
+          description: 作者期待實踐後的收獲
+        expectedOutcomeShared:
+          type: boolean
+          description: 期待文字是否已分享
         id:
           type: string
           format: uuid
@@ -51035,6 +51041,13 @@ paths:
             schema:
               type: object
               properties:
+                expectedOutcome:
+                  type: string
+                  nullable: true
+                  description: 期待實踐後的收獲，留白或 null 即清除
+                expectedOutcomeShared:
+                  type: boolean
+                  description: 與期待文字一併儲存，是否向可查看實踐的人分享
                 title:
                   type: string
                   minLength: 1

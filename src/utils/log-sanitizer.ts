@@ -1,7 +1,7 @@
 const REDACTED = '[REDACTED]';
 const URL_REDACTED = '[REDACTED_URL]';
 const BEARER_PATH = /\/(?:cohorts\/join|email\/track\/open|spaces\/public)(?:\/|$)/i;
-const SENSITIVE_KEY = /(?:password|passwd|secret|token|authorization|cookie|session|credential)|(?:^|[_-])key(?:$|[_-])|(?:api|private|public|access)Key/i;
+const SENSITIVE_KEY = /(?:password|passwd|secret|token|authorization|cookie|session|credential)|(?:^|[_-])key(?:$|[_-])|(?:api|private|public|access)Key|^expected_?outcome$/i;
 const URL_KEY = /^(?:url|uri|originalUrl|requestUrl|requestUri|redirectUrl|referer|referrer|href|location)$/i;
 
 /** Decode path separators and route names before deciding which path contains a bearer. */

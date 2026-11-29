@@ -908,8 +908,7 @@ export function generateFirstCheckInEmailContent(
 ): EmailTemplateContent {
   const {
     userName,
-    practiceTitle,
-    practiceUrl
+    practiceTitle
   } = variables;
 
   const content = `

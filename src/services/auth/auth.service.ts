@@ -9,34 +9,36 @@ import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { jwtService } from '../jwt.service';
 import {
-  UnauthorizedError,
   NotFoundError,
   ConflictError
 } from '../../middleware/error.middleware';
 import { createSuccessResponse } from '../../utils/response-helper';
 import { ApiResponse } from '../../types/api-response.types';
 import { userService } from '../user.service';
-import { loggerService } from '../logging/logger.service';
 import { sendWelcomeEmailInBackground } from '../email/welcome-email.service';
+
+const roleRelations = {
+  roles: true,
+  user_positions: { include: { position: true } },
+} satisfies Prisma.usersInclude;
+
+const contactRelations = { users: { include: roleRelations } } satisfies Prisma.contactsInclude;
+type ContactWithUsers = Prisma.contactsGetPayload<{ include: typeof contactRelations }>;
+
+const profileRelations = {
+  ...roleRelations,
+  contacts: true,
+  location: { include: { city: true, country: true } },
+} satisfies Prisma.usersInclude;
+type UserProfile = Prisma.usersGetPayload<{ include: typeof profileRelations }>;
 
 /**
  * 根據 email 查找用戶及其聯絡資訊
  */
-export const findUserByEmail = async (email: string): Promise<ApiResponse<{ contact: any; user: any } | null>> => {
+export const findUserByEmail = async (email: string): Promise<ApiResponse<{ contact: ContactWithUsers; user: ContactWithUsers['users'][number] } | null>> => {
   const contact = await prisma.contacts.findFirst({
     where: { email },
-    include: {
-      users: {
-        include: {
-          roles: true,
-          user_positions: {
-            include: {
-              position: true
-            }
-          }
-        }
-      }
-    }
+    include: contactRelations
   });
 
   if (!contact || !contact.users || contact.users.length === 0) {
@@ -427,24 +429,10 @@ export const createUserFromOAuth = async (profile: {
 /**
  * 根據 external_id 查找正式用戶
  */
-export const findUserByExternalId = async (externalId: string): Promise<ApiResponse<any | null>> => {
+export const findUserByExternalId = async (externalId: string): Promise<ApiResponse<UserProfile | null>> => {
   const user = await prisma.users.findUnique({
     where: { external_id: externalId },
-    include: {
-      roles: true,
-      contacts: true,
-      location: {
-        include: {
-          city: true,
-          country: true
-        }
-      },
-      user_positions: {
-        include: {
-          position: true
-        }
-      }
-    }
+    include: profileRelations
   });
 
   return createSuccessResponse(user);
@@ -453,17 +441,10 @@ export const findUserByExternalId = async (externalId: string): Promise<ApiRespo
 /**
  * 根據用戶 ID 獲取角色
  */
-export const getUserRoles = async (userId: number): Promise<ApiResponse<any[]>> => {
+export const getUserRoles = async (userId: number): Promise<ApiResponse<Array<{ id: number; name: string; description?: string | null }>>> => {
   const user = await prisma.users.findUnique({
     where: { id: userId },
-    include: {
-      roles: true,
-      user_positions: {
-        include: {
-          position: true
-        }
-      }
-    }
+    include: roleRelations
   });
 
   if (!user) {
@@ -493,7 +474,7 @@ export const getUserRoles = async (userId: number): Promise<ApiResponse<any[]>> 
 /**
  * 獲取用戶權限
  */
-export const getUserPermissions = async (userId: number): Promise<ApiResponse<any[]>> => {
+export const getUserPermissions = async (userId: number): Promise<ApiResponse<Array<{ id: number; name: string; description: string | null }>>> => {
   const userPermissions = await prisma.user_permissions.findMany({
     where: { user_id: userId },
     include: {

@@ -50,7 +50,7 @@ export const storeAuthCode = async (
   code: string,
   token: string,
   state: string,
-  isNewUser: boolean = false
+  isNewUser = false
 ): Promise<void> => {
   const data: AuthCodeData = {
     token,

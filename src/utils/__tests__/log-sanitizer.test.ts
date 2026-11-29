@@ -1,6 +1,13 @@
 import { sanitizeLogData, sanitizeLogText, sanitizeUrlForLogging } from '../log-sanitizer';
 
 describe('log privacy sanitizers', () => {
+  it('redacts expectation text in API and database payloads', () => {
+    expect(sanitizeLogData({ expectedOutcome: 'private', expected_outcome: 'private' })).toEqual({
+      expectedOutcome: '[REDACTED]',
+      expected_outcome: '[REDACTED]',
+    });
+  });
+
   test.each([
     '/cohorts/join/JOIN_SECRET?JOIN_QUERY=value&JOIN_QUERY=other#fragment',
     'https://name:password@example.com/COHORTS/%6aoin/JOIN_SECRET/extra/TAIL_SECRET?key=value',

@@ -55,7 +55,7 @@ export class EmailTemplateService {
   /**
    * 生成自定義郵件模板
    */
-  generateCustomEmail(subject: string, content: string, data?: unknown): EmailTemplateContent {
+  generateCustomEmail(subject: string, content: string, _data?: unknown): EmailTemplateContent {
     return {
       subject,
       html: content

@@ -398,6 +398,8 @@ registry.register('BatchCreatePracticeRequest', batchCreatePracticeSchema);
 // 更新實踐請求 Schema - 基於 Prisma schema practices 表
 // 注意：已打卡後，startDate, durationDays, frequencyMinDays, frequencyMaxDays 將被鎖定
 export const updatePracticeSchema = z.object({
+  expectedOutcome: z.string().trim().nullable().optional().openapi({ description: '期待實踐後的收獲，留白或 null 即清除' }),
+  expectedOutcomeShared: z.boolean().optional().openapi({ description: '與期待文字一併儲存，是否向可查看實踐的人分享' }),
   title: z.string().min(1, '標題不能為空').max(100, '標題不可超過100字').optional(),
   // 編輯流程沿用舊上限 200，避免既有資料無法編輯；建立流程（createPracticeSchema）為 50
   practiceAction: z.string().max(200, '實踐行動描述不可超過200字').optional(),
@@ -421,6 +423,9 @@ export const updatePracticeSchema = z.object({
   return Object.keys(data).length > 0;
 }, {
   message: '至少需要提供一個要更新的欄位'
+}).refine(data => data.expectedOutcomeShared === undefined || data.expectedOutcome !== undefined, {
+  message: '變更分享設定時請一併提供期待文字',
+  path: ['expectedOutcomeShared']
 }).refine(data => {
   // 驗證 frequencyMinDays <= frequencyMaxDays
   if (data.frequencyMinDays && data.frequencyMaxDays) {
@@ -775,6 +780,8 @@ registry.register('PracticeResourceEntity', practiceResourceEntitySchema);
 
 // 實踐活動回應 Schema - 基於 Prisma schema practices 表
 export const practiceEntityResponseSchema = z.object({
+  expectedOutcome: z.string().optional().openapi({ description: '作者期待實踐後的收獲' }),
+  expectedOutcomeShared: z.boolean().optional().openapi({ description: '期待文字是否已分享' }),
   id: z.string().openapi({ description: '實踐活動外部 UUID', example: '123e4567-e89b-12d3-a456-426614174000', format: 'uuid' }),
   title: z.string().openapi({ description: '實踐活動標題', example: '每日閱讀 30 分鐘' }),
   isChallenge: z.boolean().optional().openapi({ description: '是否為共同挑戰實踐（名稱／期間／隱私由挑戰統一設定、不可複製）', example: false }),

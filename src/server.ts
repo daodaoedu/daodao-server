@@ -2,9 +2,11 @@
  * TypeScript 服務器入口文件
  */
 
+import { createRequire } from 'node:module';
+
 // 只在本機環境載入 tsconfig-paths
 if (process.env.NODE_ENV === 'local') {
-  require('tsconfig-paths/register');
+  createRequire(__filename)('tsconfig-paths/register');
 }
 import dotenv from 'dotenv';
 import { startOrganizationInvitationDispatch } from './services/email/organization-invitation-dispatch.service';
@@ -270,7 +272,7 @@ async function startServer() {
     });
 
     // 錯誤處理
-    app.use((err: Error, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
       console.error(err.stack);
       res.status(500).json({
         success: false,

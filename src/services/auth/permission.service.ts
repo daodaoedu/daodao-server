@@ -4,7 +4,7 @@
  */
 
 import { prisma } from '../database/prisma.service';
-import type { users, roles, permissions } from '../../../generated/prisma';
+import type { roles, permissions } from '../../../generated/prisma';
 
 /**
  * 權限服務類
@@ -17,7 +17,7 @@ export class PermissionService {
     userId: number, 
     resource: string, 
     action: string, 
-    options?: { allowTemp?: boolean }
+    _options?: { allowTemp?: boolean }
   ): Promise<boolean> {
     try {
       console.log('Checking permission for user:', userId, 'resource:', resource, 'action:', action);
@@ -211,7 +211,7 @@ export class PermissionService {
   /**
    * 為用戶分配角色 (簡化版本)
    */
-  async assignRole(userId: number, roleId: number, grantedBy?: number): Promise<boolean> {
+  async assignRole(userId: number, roleId: number, _grantedBy?: number): Promise<boolean> {
     try {
       // 簡化實現，直接更新用戶角色
       await prisma.users.update({

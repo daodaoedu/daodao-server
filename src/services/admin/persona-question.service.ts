@@ -1,6 +1,6 @@
 import { Prisma } from '../../../generated/prisma';
 import { prisma } from '../database/prisma.service';
-import { BadRequestError, NotFoundError } from '../../middleware/error.middleware';
+import { NotFoundError } from '../../middleware/error.middleware';
 
 export interface QuestionTranslationInput {
   locale: string;

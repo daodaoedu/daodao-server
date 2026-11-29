@@ -1,3 +1,4 @@
+import type { comments as CommentRow, practices } from '../../../generated/prisma';
 import { prismaMock } from '../../../tests/utils/prisma-mock';
 jest.mock('../database/prisma.service', () => ({ prisma: prismaMock }));
 jest.mock('../logging/logger.service', () => ({ loggerService: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
@@ -9,9 +10,18 @@ import { findById } from '../practice.service';
 
 const comments = [1, 2, 3].map(id => ({ id, target_type: 'practice', target_id: 140, user_id: 301, visibility: 'private', parent_id: null }));
 beforeEach(() => {
-  prismaMock.practices.findUnique.mockResolvedValue({ id: 140, user_id: 306, external_id: 'practice-140', title: 'Design thinking', deleted_at: null, privacy_status: 'public', users: { external_id: 'owner306', nickname: 'Owner', user_positions: [] } } as any);
-  prismaMock.comments.groupBy.mockResolvedValue([{ target_id: 140, _count: { id: 3 } }] as any);
-  prismaMock.comments.findMany.mockResolvedValue(comments as any);
+  const practice = {
+    id: 140,
+    user_id: 306,
+    external_id: 'practice-140',
+    title: 'Design thinking',
+    deleted_at: null,
+    privacy_status: 'public',
+    users: { external_id: 'owner306', nickname: 'Owner', user_positions: [] },
+  };
+  prismaMock.practices.findUnique.mockResolvedValue(practice as practices & Pick<typeof practice, 'users'>);
+  prismaMock.comments.groupBy.mockResolvedValue([{ target_id: 140, _count: { id: 3 } }] as Awaited<ReturnType<typeof prismaMock.comments.groupBy>>);
+  prismaMock.comments.findMany.mockResolvedValue(comments as CommentRow[]);
   prismaMock.entity_tags.findMany.mockResolvedValue([]);
   prismaMock.entity_resources.findMany.mockResolvedValue([]);
   prismaMock.practice_checkins.groupBy.mockResolvedValue([]);

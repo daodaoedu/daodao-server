@@ -15,11 +15,11 @@ jest.mock('../oauth-redis-state-store.service', () => ({ redisOAuthStateStore: {
 
 describe('Google callback trusted Email persistence', () => {
   beforeEach(() => { setupTransactionMock(); prismaMock.users.updateMany.mockResolvedValue({ count: 0 }); });
-  beforeAll(() => {
+  beforeAll(async () => {
     process.env.GOOGLE_CLIENT_ID = 'local-test';
     process.env.GOOGLE_CLIENT_SECRET = 'local-test';
     process.env.GOOGLE_CALLBACK_URL = 'http://localhost/callback';
-    require('../oauth.service');
+    await import('../oauth.service');
   });
   const profile = (verified: boolean): Profile => ({
     provider: 'google', id: 'google-42', displayName: 'Owner', profileUrl: 'https://example.com/profile',

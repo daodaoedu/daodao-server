@@ -96,7 +96,7 @@ import feedbackRoutes from './routes/feedback.routes';
 import { trackActivity } from './middleware/activity-tracker.middleware';
 // 引入 Onboarding Gate 中間件
 import { requireOnboardingComplete } from './middleware/onboarding-gate.middleware';
-import { authenticate } from './middleware/auth';
+import { globalErrorHandler, notFoundHandler } from './middleware/error.middleware';
 
 /**
  * 設置 TypeScript 路由和模型
@@ -139,21 +139,6 @@ export function setupTypescriptRoutes(app: express.Application) {
     }
   });
 
-  // 確保所有路由模組都被載入並註冊到 registry
-  console.log('📦 載入路由模組...');
-  // 強制評估所有路由模組以觸發 registry.registerPath() 調用
-  const routes = [
-    resourceRoutes, resourceReviewRoutes, ideaRoutes, meRoutes,
-    tagRoutes, authRoutes, projectRoutes, userRoutes, emailRoutes,
-    commentRoutes, reactionRoutes, imageRoutes, mentorRoutes, practiceRoutes,
-    onboardingRoutes, quizRoutes, userStatsRoutes, dbInfoRoutes, monitorRoutes, adminRoutes,
-    notificationRoutes, followRoutes, connectionRoutes,
-    buddyRequestRouter, practiceBuddyRequestRouter,
-    roadmapRoutes, wishRoutes, adminRoadmapRoutes, organizationRoutes, cohortJoinRoutes,
-    futureLetterRoutes, timelineRoutes, spaceRoutes, challengeRoutes, activityRoutes, adminInspirationRoutes, adminChallengeRoutes,
-    meChatRoomRoutes, chatRoomRoutes, feedbackRoutes
-  ];
-  console.log('✅ 路由模組已載入');
 
   registerHealthOpenApi();
 
@@ -403,7 +388,6 @@ export function setupTypescriptRoutes(app: express.Application) {
   console.log('🚨 錯誤日誌中間件已初始化');
 
   // 添加全域錯誤處理中間件（必須在最後）
-  const { globalErrorHandler, notFoundHandler } = require('./middleware/error.middleware');
   app.use(notFoundHandler);
   app.use(globalErrorHandler);
   console.log('🚨 全域錯誤處理中間件已初始化');

@@ -1,9 +1,15 @@
-import type { Prisma, PrismaClient } from '../../generated/prisma';
+import type { Prisma } from '../../generated/prisma';
 import { z } from 'zod';
 import { LIGHTHOUSE_AUDIT_ACTIONS } from '../constants/audit-action';
 import { BLOG_REGISTRATION_SOURCE_ACTION, storedBlogSourceSchema, type StoredBlogSource } from './blog-registration-source.service';
 
 type ReadDb = Pick<Prisma.TransactionClient, '$queryRaw'>;
+type ExportDb = ReadDb & {
+  $transaction?<T>(
+    read: (tx: ReadDb & Pick<Prisma.TransactionClient, '$executeRaw'>) => Promise<T>,
+    options: { isolationLevel: 'RepeatableRead' },
+  ): Promise<T>;
+};
 const exportOptions = z.object({ registeredSince: z.string().datetime({ offset: true }), asOf: z.string().datetime({ offset: true }), instrumentedSince: z.string().datetime({ offset: true }) }).strict();
 const invitationPayload = z.object({ enrollmentIds: z.array(z.number().int().positive()) });
 const joinedPayload = z.object({ cohortId: z.number().int().positive(), enrollmentId: z.number().int().positive(), role: z.enum(['owner', 'assistant', 'member']), isManager: z.boolean(), joinTransition:z.string().datetime({offset:true}).optional() });
@@ -126,7 +132,7 @@ const readBlogActivationEvidence = async (db: ReadDb, rawOptions: unknown, readC
 };
 
 /** Operator clients get one read-only repeatable snapshot; a supplied transaction owns its isolation. */
-export const exportBlogActivationEvidence = async (db: ReadDb & Partial<Pick<PrismaClient, '$transaction'>>, rawOptions: unknown): Promise<ActivationExportType> => {
+export const exportBlogActivationEvidence = async (db: ExportDb, rawOptions: unknown): Promise<ActivationExportType> => {
   const options = exportOptions.parse(rawOptions);
   if (new Date(options.asOf) > new Date()) throw new Error('asOf exceeds actual capture time; future observation is unavailable');
   if (db.$transaction) return db.$transaction(async tx => {
