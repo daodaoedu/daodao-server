@@ -19,13 +19,21 @@ export const outcomeSummaryVersionSchema = z.object({
   isCurrent: z.boolean()
 });
 
+const groupKeySchema = z.string().regex(/^(template|practice):\d+$/).openapi({ description: '模板分組鍵：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`（與儀表板 practiceGroup 相同）' });
+const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
 export const outcomePracticeSchema = z.object({
-  title: z.string(),
+  key: groupKeySchema,
+  templateId: z.number().int().nullable(),
+  practiceId: z.number().int().nullable().openapi({ description: '無模板實踐的 id；模板分組為 null' }),
+  title: z.string().openapi({ description: '顯示名稱；同名不同模板是不同列，不可當唯一鍵' }),
+  startDate: daySchema.nullable().openapi({ description: '組內實踐最早開始日（辨識同名用）' }),
+  endDate: daySchema.nullable().openapi({ description: '組內實踐最晚結束日' }),
   participants: z.number().int().nonnegative().openapi({ description: '有這個實踐的參與者數（含草稿）' }),
   started: z.number().int().nonnegative().openapi({ description: '已啟動（status ≠ draft）' }),
   completed: z.number().int().nonnegative().openapi({ description: 'status = completed' }),
-  checkins: z.number().int().nonnegative(),
-  comments: z.number().int().nonnegative().openapi({ description: '留言與回應' })
+  checkins: z.number().int().nonnegative().openapi({ description: '組內各實踐期間內的打卡數（不以場次起訖裁切）' }),
+  comments: z.number().int().nonnegative().openapi({ description: '組內實踐收到的可見留言與回覆（實踐留言＋打卡留言，完整歷史）' })
 });
 
 export const outcomeParticipantSchema = z.object({
@@ -33,14 +41,14 @@ export const outcomeParticipantSchema = z.object({
   nickname: z.string().nullable(),
   avatar: z.string().nullable(),
   practiceId: z.number().int(),
+  practiceGroup: groupKeySchema,
   practiceTitle: z.string(),
   practiceStatus: z.string(),
-  completedCount: z.number().int().nonnegative().openapi({ description: '已完成的打卡次數' }),
-  targetCount: z.number().int().nonnegative().openapi({ description: '目標打卡次數：ceil(天數 / 7 × 每週最少次數)；無設定時 0' }),
-  progressPercentage: z.number().int().min(0).openapi({ description: '完成率（practices.progress_percentage，可超過 100）' }),
-  checkinCount: z.number().int().nonnegative(),
-  responseCount: z.number().int().nonnegative().openapi({ description: '這位參與者打卡收到的留言與回應數' }),
-  publishedCommentCount: z.number().int().nonnegative().openapi({ description: '這位參與者在本場次其他成員打卡下發佈的留言數（以人計，同一人各實踐列相同）' }),
+  progressPercentage: z.number().min(0).openapi({ description: '實踐進度：與實踐詳情頁同一來源（practices.progress_percentage，NULL 時 20），不四捨五入、可超過 100（上限 999）；顯示端 Math.round、圖形封頂 100%。不是 checkinCount ÷ minimumTargetCount（daodao#576 FR-019，取代舊的整數值）', example: 66.67 }),
+  checkinCount: z.number().int().nonnegative().openapi({ description: '已打卡次數：該實踐全部打卡筆數（與詳情頁 checkInCount 同計次，同日多筆各算一次）' }),
+  minimumTargetCount: z.number().int().positive().openapi({ description: '最低目標次數：沿用共用最低目標算法 ceil(天數 / 7 × 每週最低頻率)，至少 1（取代舊 targetCount；舊 completedCount 移除）', example: 16 }),
+  receivedCommentCount: z.number().int().nonnegative().openapi({ description: '收到留言（取代舊 responseCount）：此實踐下帶領人可見的實踐留言＋打卡留言＋回覆，含所有作者，完整歷史' }),
+  publishedCommentCount: z.number().int().nonnegative().openapi({ description: '發表留言（以人計，同一人各實踐列相同）：在本場次其他成員的實踐或打卡下發表的可見留言與回覆，不含自己實踐下的' }),
   lastActivityAt: z.date().nullable().openapi({ description: '最後一次打卡或收到回應的時間' })
 });
 
@@ -52,8 +60,8 @@ export const cohortOutcomeResponseSchema = z.object({
   overview: z.object({
     participants: z.number().int().nonnegative(),
     activatedPractices: z.number().int().nonnegative(),
-    checkins: z.number().int().nonnegative(),
-    comments: z.number().int().nonnegative()
+    checkins: z.number().int().nonnegative().openapi({ description: '各實踐期間內的打卡總數（不以場次起訖裁切）' }),
+    comments: z.number().int().nonnegative().openapi({ description: '場次留言總數：帶領人可見的實踐留言＋打卡留言＋回覆，按留言本體去重（不是收到＋發表相加）' })
   }),
   ai: z.object({
     platformAvailable: z.boolean().openapi({ description: '平台 AI 是否可用（AI_BACKEND_URL 已設定）' }),

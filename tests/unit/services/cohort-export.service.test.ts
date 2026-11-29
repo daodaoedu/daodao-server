@@ -14,10 +14,15 @@ describe('cohortExportService', () => {
     prismaMock.cohorts.findFirst.mockResolvedValue({ id: 8 } as never);
     prismaMock.cohort_enrollments.findMany.mockResolvedValue([{
       email: 'private@example.com',
-      user: { nickname: '小島', practices: [{ title: '每日反思', reflection: '心得內容', practice_checkins: [{ note: '今天完成了' }] }] }
+      user: { nickname: '小島', practices: [{
+        id: 31, user_id: 5, template_id: 4, title: '個人標題', start_date: new Date('2026-07-01T00:00:00Z'), end_date: new Date('2026-07-20T00:00:00Z'),
+        reflection: '心得內容', practice_templates: { title: '每日反思' },
+        // daodao#576：只摘錄所屬實踐期間內的打卡；07/21 在實踐結束後 → 不列
+        practice_checkins: [{ note: '期間外', checkin_date: new Date('2026-07-21T00:00:00Z') }, { note: '今天完成了', checkin_date: new Date('2026-07-20T00:00:00Z') }]
+      }] }
     }] as never);
     const result = await cohortExportService.exportOutcome(2, 8, 42, new Date('2026-07-22T00:00:00Z'));
-    expect(result.learners).toEqual([{ nickname: '小島', practices: [{ title: '每日反思', checkinSummary: ['今天完成了'], reflectionExcerpt: '心得內容' }] }]);
+    expect(result.learners).toEqual([{ nickname: '小島', practices: [{ practiceGroup: 'template:4', title: '每日反思', checkinSummary: ['今天完成了'], reflectionExcerpt: '心得內容' }] }]);
     expect(JSON.stringify(result)).not.toContain('private@example.com');
     expect(prismaMock.cohort_enrollments.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { cohort_id: 8, export_opt_in: true, user_id: { not: null } } }));
     expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);

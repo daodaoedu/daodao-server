@@ -25,22 +25,69 @@ describe('cohortOutcomeService', () => {
     expect(cohortOutcomeService.resolvePhase({ ...cohort, start_date: new Date('2026-10-01T00:00:00.000Z') }, 'Asia/Taipei', now)).toBe('not_started');
   });
 
-  it('assembles overview, practice outcomes, participant progress, summary versions and AI availability from live queries', async () => {
+  /**
+   * daodao#576 成果：FR-019（TP-022）進度沿用詳情頁、FR-015 打卡依實踐期間、FR-027 同名不同模板分開、FR-013 留言口徑。
+   * 小明：28 天、每週最低 4 天 → 最低目標 16；有效打卡 6 次；詳情頁 progress_percentage = 66.67。
+   * 小華：同名「晨間書寫」但不同模板，07/01–08/31 無 duration_days（以起訖 62 天計）、每週最低 3 天 → ceil(62/7×3)=27；progress NULL → 詳情頁顯示 20。
+   */
+  const seedOutcome = () => {
+    const d = (value: string) => new Date(`${value}T00:00:00.000Z`);
+    prismaMock.practices.findMany.mockResolvedValue([
+      { id: 7, user_id: 5, template_id: 1, title: '個人標題', start_date: d('2026-07-01'), end_date: d('2026-07-28'), status: 'active', progress_percentage: 66.67, frequency_min_days: 4, frequency_max_days: 7, duration_days: 28, practice_templates: { title: '晨間書寫' } },
+      { id: 8, user_id: 6, template_id: 2, title: '晨間書寫', start_date: d('2026-07-01'), end_date: d('2026-08-31'), status: 'draft', progress_percentage: null, frequency_min_days: 3, frequency_max_days: 5, duration_days: null, practice_templates: { title: '晨間書寫' } }
+    ] as never);
+    prismaMock.practice_checkins.findMany.mockResolvedValue([
+      ...[1, 2, 3, 4, 5, 6].map(dayOfMonth => ({ id: 100 + dayOfMonth, practice_id: 7, user_id: 5, checkin_date: d(`2026-07-0${dayOfMonth}`), created_at: new Date(`2026-07-0${dayOfMonth}T04:00:00.000Z`), mood: null, note: null })),
+      // 實踐期間外（08/31 之後）
+      { id: 200, practice_id: 8, user_id: 6, checkin_date: d('2026-09-02'), created_at: new Date('2026-09-02T04:00:00.000Z'), mood: null, note: null }
+    ] as never);
+    prismaMock.comments.findMany.mockResolvedValue([
+      { id: 1, user_id: 6, target_type: 'checkin', target_id: 103, parent_id: null, visibility: 'public', created_at: new Date('2026-07-10T04:00:00.000Z') },
+      { id: 2, user_id: 5, target_type: 'practice', target_id: 7, parent_id: null, visibility: 'public', created_at: new Date('2026-07-09T04:00:00.000Z') },
+      { id: 3, user_id: 42, target_type: 'practice', target_id: 8, parent_id: null, visibility: 'private', created_at: new Date('2026-07-09T04:00:00.000Z') },
+      // 小明對小華的私密留言：帶領人看不到 → 不計
+      { id: 4, user_id: 5, target_type: 'practice', target_id: 8, parent_id: null, visibility: 'private', created_at: new Date('2026-07-09T04:00:00.000Z') }
+    ] as never);
+    prismaMock.cohort_enrollments.count.mockResolvedValue(12);
+    prismaMock.users.findMany.mockResolvedValue([{ id: 5, nickname: '小明', contacts: null }, { id: 6, nickname: '小華', contacts: { photo_url: 'a.png' } }] as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ used: 1n }] as never);
+    prismaMock.cohort_outcome_summaries.findMany.mockResolvedValue([] as never);
+  };
+
+  it('reports progress from the detail-page field, check-in count and minimum target separately (FR-019, TP-022/TP-023)', async () => {
     allow();
-    prismaMock.$queryRaw
-      .mockResolvedValueOnce([{ participants: 12n, activated: 9n, checkins: 40n, comments: 7n }] as never)
-      .mockResolvedValueOnce([{ title: '晨間書寫', participants: 10n, started: 9n, completed: 3n, checkins: 40n, comments: 7n }] as never)
-      .mockResolvedValueOnce([{ user_id: 5, nickname: '小明', avatar: null, practice_id: 7, practice_title: '晨間書寫', practice_status: 'in_progress', checkin_count: 9n, response_count: 2n, published_comment_count: 4n, target_count: 12, progress: 75.5, last_checkin_at: new Date('2026-08-20T00:00:00.000Z'), last_response_at: new Date('2026-08-21T00:00:00.000Z') }] as never)
-      .mockResolvedValueOnce([{ used: 1n }] as never);
+    seedOutcome();
+    const result = await cohortOutcomeService.get(2, 8, { id: 42, role: '' }, now);
+    const byUser = Object.fromEntries(result.participantProgress.map(row => [row.nickname, row]));
+    expect(byUser['小明']).toEqual(expect.objectContaining({ progressPercentage: 66.67, checkinCount: 6, minimumTargetCount: 16 }));
+    expect(byUser['小華']).toEqual(expect.objectContaining({ progressPercentage: 20, checkinCount: 1, minimumTargetCount: 27, avatar: 'a.png' }));
+  });
+
+  it('counts in-period check-ins, groups same-named templates apart and applies the FR-013 comment rules (TP-024)', async () => {
+    allow();
+    seedOutcome();
+    const result = await cohortOutcomeService.get(2, 8, { id: 42, role: '' }, now);
+    // 期間外的 09/02 打卡不計；留言 1、2、3 可見，總數按本體去重 = 3
+    expect(result.overview).toEqual({ participants: 12, activatedPractices: 1, checkins: 6, comments: 3 });
+    expect(result.practiceOutcomes.map(row => [row.key, row.title, row.participants, row.started, row.checkins, row.comments])).toEqual([
+      ['template:1', '晨間書寫', 1, 1, 6, 2],
+      ['template:2', '晨間書寫', 1, 0, 0, 1]
+    ]);
+    const byUser = Object.fromEntries(result.participantProgress.map(row => [row.nickname, row]));
+    // 小華在小明打卡下留言 → 小華發表 +1、小明收到 +1；小明在自己實踐下留言只算收到、不算發表
+    expect(byUser['小明']).toEqual(expect.objectContaining({ receivedCommentCount: 2, publishedCommentCount: 0, practiceGroup: 'template:1', lastActivityAt: new Date('2026-07-10T04:00:00.000Z') }));
+    expect(byUser['小華']).toEqual(expect.objectContaining({ receivedCommentCount: 1, publishedCommentCount: 1, practiceGroup: 'template:2' }));
+  });
+
+  it('assembles summary versions and AI availability', async () => {
+    allow();
+    seedOutcome();
     prismaMock.cohort_outcome_summaries.findMany.mockResolvedValue([summaryRow(2, 'platform_ai'), { ...summaryRow(1), is_current: false }] as never);
     prismaMock.organization_ai_credentials.findUnique.mockResolvedValue({ status: 'verified', provider: 'openai', key_last4: 'ABCD' } as never);
     prismaMock.cohort_stat_snapshots.findFirst.mockResolvedValue({ computed_at: new Date('2026-09-01T00:00:00.000Z') } as never);
     const result = await cohortOutcomeService.get(2, 8, 42, now);
     expect(result.phase).toBe('ended');
     expect(result.finalizedAt).toEqual(new Date('2026-09-01T00:00:00.000Z'));
-    expect(result.overview).toEqual({ participants: 12, activatedPractices: 9, checkins: 40, comments: 7 });
-    expect(result.practiceOutcomes).toEqual([{ title: '晨間書寫', participants: 10, started: 9, completed: 3, checkins: 40, comments: 7 }]);
-    expect(result.participantProgress[0]).toEqual(expect.objectContaining({ nickname: '小明', completedCount: 9, targetCount: 12, progressPercentage: 76, responseCount: 2, publishedCommentCount: 4, lastActivityAt: new Date('2026-08-21T00:00:00.000Z') }));
     expect(result.summary.current).toEqual(expect.objectContaining({ version: 2, source: 'platform_ai' }));
     expect(result.summary.versions).toHaveLength(2);
     expect(result.ai).toEqual({ platformAvailable: true, ownKey: { status: 'verified', provider: 'openai', keyLast4: 'ABCD' }, platformDailyLimit: 5, platformUsedToday: 1 });

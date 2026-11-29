@@ -14,6 +14,7 @@ const rows = [
 ];
 
 describe('cohortActivityService', () => {
+  beforeEach(() => { prismaMock.practices.findMany.mockResolvedValue([] as never); });
   it('clamps the range to the last 7 days in the organization timezone and swaps reversed dates', () => {
     expect(cohortActivityService.resolveRange({}, 'Asia/Taipei', now)).toEqual({ from: '2026-09-05', to: '2026-09-11', min: '2026-09-05', max: '2026-09-11' });
     expect(cohortActivityService.resolveRange({ from: '2026-08-01', to: '2026-12-31' }, 'Asia/Taipei', now)).toEqual(expect.objectContaining({ from: '2026-09-05', to: '2026-09-11' }));
@@ -31,11 +32,11 @@ describe('cohortActivityService', () => {
 
   it('builds stats from the same rows as the list and renders type / mood / rhythm copy', async () => {
     allow();
-    prismaMock.$queryRaw.mockResolvedValueOnce(rows as never).mockResolvedValueOnce([{ title: '晨間書寫' }] as never);
+    prismaMock.$queryRaw.mockResolvedValueOnce(rows as never);
+    prismaMock.practices.findMany.mockResolvedValue([] as never);
     const result = await cohortActivityService.list(1, 2, 42, baseQuery, now);
     expect(result.stats).toEqual({ checkins: 2, comments: 1, rhythm: 1, total: 4 });
     expect(result.total).toBe(4);
-    expect(result.practices).toEqual([{ title: '晨間書寫' }]);
     const byId = Object.fromEntries(result.items.map(item => [item.id, item]));
     expect(byId['9']).toEqual(expect.objectContaining({ typeLabel: '打卡', summary: '（未寫筆記，心情：很開心，2 張圖片）', hasText: false }));
     expect(byId['3']).toEqual(expect.objectContaining({ typeLabel: '回應', summary: '寫得真好' }));
@@ -55,6 +56,27 @@ describe('cohortActivityService', () => {
     const none = await cohortActivityService.list(1, 2, 42, { ...baseQuery, q: '不存在的字' }, now);
     expect(none.items).toEqual([]);
     expect(none.stats.total).toBe(0);
+  });
+
+  // daodao#576 FR-027：動態與儀表板用同一套模板分組；同名不同模板是不同選項
+  it('offers template-id filter options (same title, different template stay apart) and filters events by group key', async () => {
+    allow();
+    prismaMock.$queryRaw.mockResolvedValueOnce([] as never);
+    const d = (value: string) => new Date(`${value}T00:00:00.000Z`);
+    prismaMock.practices.findMany.mockResolvedValue([
+      { id: 7, user_id: 5, template_id: 1, title: 'x', start_date: d('2026-09-01'), end_date: d('2026-09-14'), practice_templates: { title: '晨間書寫' } },
+      { id: 8, user_id: 6, template_id: 1, title: 'y', start_date: d('2026-09-03'), end_date: d('2026-09-16'), practice_templates: { title: '晨間書寫' } },
+      { id: 9, user_id: 6, template_id: 2, title: 'z', start_date: d('2026-09-01'), end_date: d('2026-09-28'), practice_templates: { title: '晨間書寫' } }
+    ] as never);
+    const result = await cohortActivityService.list(1, 2, 42, { ...baseQuery, practiceGroup: 'template:1' }, now);
+    expect(result.practices.map(option => [option.key, option.title, option.startDate, option.endDate, option.practiceCount])).toEqual([
+      ['template:1', '晨間書寫', '2026-09-01', '2026-09-16', 2],
+      ['template:2', '晨間書寫', '2026-09-01', '2026-09-28', 1]
+    ]);
+    expect(result.filters.practiceGroup).toBe('template:1');
+    const sql = JSON.stringify(prismaMock.$queryRaw.mock.calls[0]);
+    expect(sql).toContain('template:1');
+    expect(sql).not.toContain('COALESCE(pt.title, p.title) =');
   });
 
   it('paginates the filtered list', async () => {

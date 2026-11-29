@@ -1,7 +1,11 @@
 import { Prisma } from '../../generated/prisma';
 import { LIGHTHOUSE_AUDIT_ACTIONS } from '../constants/audit-action';
 import { ConflictError, ForbiddenError, NotFoundError, TooManyRequestsError } from '../middleware/error.middleware';
+import type { AuthUser } from '../types/comment.types';
+import { commentMetrics, isWithinPracticePeriod, practiceGroupKey, practiceGroupOptions, toViewer, type StatsCheckin } from '../utils/cohort-practice-stats';
 import { writeLighthouseAudit } from '../utils/lighthouse-audit';
+import { calculateMinTargetCheckIns, INITIAL_PROGRESS, resolveProgressDurationDays } from '../utils/practice-progress';
+import { loadCohortPracticeData, type LoadedPractice } from './cohort-practice-data.service';
 import type { CohortOutcomeResponse, EditOutcomeSummaryInput, GenerateOutcomeSummaryInput, OutcomePhase, OutcomeSummaryVersion } from '../validators/cohort-outcome.validators';
 import { AiBackendError, aiBackendClient } from './ai-backend.client';
 import { APP_TIMEZONE, day } from './cohort-run-state';
@@ -81,63 +85,77 @@ const platformUsedToday = async (cohortId: number, timezone: string, now: Date):
   return Number(rows[0]?.used ?? 0);
 };
 
-const get = async (programId: number, cohortId: number, actorId: number, now = new Date()): Promise<CohortOutcomeResponse> => {
-  const cohort = await assertCoach(programId, cohortId, actorId);
+/** 實踐詳情頁的進度值（practice.service 讀取：NULL 時回 INITIAL_PROGRESS，其餘原值；顯示端 Math.round） */
+const detailProgress = (practice: LoadedPractice): number => (practice.progressPercentage === null ? INITIAL_PROGRESS : practice.progressPercentage);
+
+/** 最低目標打卡次數：沿用打卡服務的設定（頻率缺值取 1、天數依 resolveProgressDurationDays 預設 14） */
+const minimumTargetCount = (practice: LoadedPractice): number => calculateMinTargetCheckIns({
+  frequencyMinDays: practice.frequencyMinDays || 1,
+  frequencyMaxDays: practice.frequencyMaxDays || 7,
+  durationDays: resolveProgressDurationDays({ duration_days: practice.durationDays, start_date: practice.startDateValue, end_date: practice.endDateValue }, 14)
+});
+
+const isStarted = (status: string | null): boolean => status !== null && status !== 'draft';
+
+/**
+ * 成果（daodao#576）：
+ * - 打卡統計（概況、實踐成果）只計所屬實踐期間內的打卡，不以場次起訖裁切（FR-015）
+ * - 實踐成果以 template_id 分組（無模板以 practiceId），同名不同模板分開（FR-027）
+ * - 參與者進度：progressPercentage 沿用詳情頁同一欄位、checkinCount 與詳情頁同計次、minimumTargetCount 沿用共用最低目標（FR-019）
+ * - 留言數依 FR-013 口徑、完整歷史（成果頁無日期篩選）
+ */
+const get = async (programId: number, cohortId: number, actor: number | AuthUser, now = new Date()): Promise<CohortOutcomeResponse> => {
+  const viewer = toViewer(actor);
+  const cohort = await assertCoach(programId, cohortId, viewer.id);
   const timezone = cohort.program.organization.timezone || APP_TIMEZONE;
-  const [overviewRows, practiceRows, participantRows, summaries, credential, finalSnapshot, usedToday] = await Promise.all([
-    prisma.$queryRaw<Array<{ participants: bigint; activated: bigint; checkins: bigint; comments: bigint }>>(Prisma.sql`
-      SELECT
-        (SELECT COUNT(*) FROM cohort_enrollments ce WHERE ce.cohort_id = ${cohortId} AND ce.status = 'joined' AND ce.role = 'member')::bigint AS participants,
-        (SELECT COUNT(*) FROM practices p WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL AND p.status <> 'draft')::bigint AS activated,
-        (SELECT COUNT(*) FROM practice_checkins pc JOIN practices p ON p.id = pc.practice_id WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL)::bigint AS checkins,
-        (SELECT COUNT(*) FROM comments c JOIN practice_checkins pc ON pc.id = c.target_id JOIN practices p ON p.id = pc.practice_id
-           WHERE c.target_type = 'checkin' AND p.cohort_id = ${cohortId} AND p.deleted_at IS NULL)::bigint AS comments
-    `),
-    prisma.$queryRaw<Array<{ title: string; participants: bigint; started: bigint; completed: bigint; checkins: bigint; comments: bigint }>>(Prisma.sql`
-      SELECT COALESCE(pt.title, p.title) AS title,
-             COUNT(DISTINCT p.id)::bigint AS participants,
-             COUNT(DISTINCT p.id) FILTER (WHERE p.status <> 'draft')::bigint AS started,
-             COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'completed')::bigint AS completed,
-             COUNT(DISTINCT pc.id)::bigint AS checkins,
-             COUNT(DISTINCT c.id)::bigint AS comments
-      FROM practices p
-      LEFT JOIN practice_templates pt ON pt.id = p.template_id
-      LEFT JOIN practice_checkins pc ON pc.practice_id = p.id
-      LEFT JOIN comments c ON c.target_type = 'checkin' AND c.target_id = pc.id
-      WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
-      GROUP BY 1 ORDER BY MIN(p.created_at), 1
-    `),
-    prisma.$queryRaw<Array<{ user_id: number; nickname: string | null; avatar: string | null; practice_id: number; practice_title: string; practice_status: string | null; checkin_count: bigint; response_count: bigint; published_comment_count: bigint; target_count: number | null; progress: number | null; last_checkin_at: Date | null; last_response_at: Date | null }>>(Prisma.sql`
-      SELECT p.user_id, u.nickname, ct.photo_url AS avatar, p.id AS practice_id, COALESCE(pt.title, p.title) AS practice_title, p.status AS practice_status,
-             (SELECT COUNT(*) FROM practice_checkins pc WHERE pc.practice_id = p.id)::bigint AS checkin_count,
-             (SELECT COUNT(*) FROM comments c JOIN practice_checkins pc ON pc.id = c.target_id WHERE c.target_type = 'checkin' AND pc.practice_id = p.id)::bigint AS response_count,
-             (SELECT COUNT(*) FROM comments c JOIN practice_checkins pc ON pc.id = c.target_id JOIN practices op ON op.id = pc.practice_id
-               WHERE c.target_type = 'checkin' AND c.user_id = p.user_id AND op.cohort_id = p.cohort_id AND op.deleted_at IS NULL AND op.user_id <> p.user_id)::bigint AS published_comment_count,
-             CASE WHEN p.duration_days IS NOT NULL AND p.frequency_min_days IS NOT NULL
-                  THEN CEIL(p.duration_days / 7.0 * p.frequency_min_days)::int ELSE NULL END AS target_count,
-             p.progress_percentage::float AS progress,
-             (SELECT MAX(pc.created_at) FROM practice_checkins pc WHERE pc.practice_id = p.id) AS last_checkin_at,
-             (SELECT MAX(c.created_at) FROM comments c JOIN practice_checkins pc ON pc.id = c.target_id WHERE c.target_type = 'checkin' AND pc.practice_id = p.id) AS last_response_at
-      FROM practices p
-      LEFT JOIN practice_templates pt ON pt.id = p.template_id
-      JOIN users u ON u.id = p.user_id
-      LEFT JOIN contacts ct ON ct.id = u.contact_id
-      WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
-      ORDER BY u.nickname NULLS LAST, p.user_id, practice_title
-    `),
+  const [data, participants, people, summaries, credential, finalSnapshot, usedToday] = await Promise.all([
+    loadCohortPracticeData(cohortId, viewer),
+    prisma.cohort_enrollments.count({ where: { cohort_id: cohortId, status: 'joined', role: 'member' } }),
+    prisma.users.findMany({ where: { practices: { some: { cohort_id: cohortId, deleted_at: null } } }, select: { id: true, nickname: true, contacts: { select: { photo_url: true } } } }),
     listSummaries(cohortId),
     prisma.organization_ai_credentials.findUnique({ where: { organization_id: cohort.program.organization_id }, select: { status: true, provider: true, key_last4: true } }),
     prisma.cohort_stat_snapshots.findFirst({ where: { cohort_id: cohortId, kind: 'final' }, orderBy: { computed_at: 'desc' }, select: { computed_at: true } }),
     platformUsedToday(cohortId, timezone, now)
   ]);
-  const overview = overviewRows[0];
+  const practiceById = new Map(data.practices.map(practice => [practice.id, practice]));
+  const inPeriod = data.checkins.filter(checkin => { const practice = practiceById.get(checkin.practiceId); return practice !== undefined && isWithinPracticePeriod(checkin, practice); });
+  const metrics = commentMetrics(data.comments, null, timezone);
+  const personById = new Map(people.map(person => [person.id, person]));
+  const groups = practiceGroupOptions(data.practices);
+  const allCheckinsByPractice = new Map<number, StatsCheckin[]>();
+  for (const checkin of data.checkins) allCheckinsByPractice.set(checkin.practiceId, [...(allCheckinsByPractice.get(checkin.practiceId) ?? []), checkin]);
+  const inPeriodByPractice = new Map<number, number>();
+  for (const checkin of inPeriod) inPeriodByPractice.set(checkin.practiceId, (inPeriodByPractice.get(checkin.practiceId) ?? 0) + 1);
+  const lastReceivedAt = new Map<number, Date>();
+  for (const comment of data.comments) {
+    if (comment.createdAt === null) continue;
+    const current = lastReceivedAt.get(comment.practiceId);
+    if (!current || comment.createdAt > current) lastReceivedAt.set(comment.practiceId, comment.createdAt);
+  }
+  const progressRows = data.practices.map(practice => {
+    const person = personById.get(practice.userId);
+    const checkins = allCheckinsByPractice.get(practice.id) ?? [];
+    const lastCheckinAt = checkins.reduce<Date | null>((latest, checkin) => (checkin.createdAt && (!latest || checkin.createdAt > latest) ? checkin.createdAt : latest), null);
+    const lastResponseAt = lastReceivedAt.get(practice.id) ?? null;
+    const lastActivityAt = [lastCheckinAt, lastResponseAt].filter((value): value is Date => value instanceof Date).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+    return {
+      userId: practice.userId, nickname: person?.nickname ?? null, avatar: person?.contacts?.photo_url ?? null,
+      practiceId: practice.id, practiceGroup: practiceGroupKey(practice), practiceTitle: practice.title, practiceStatus: practice.status ?? 'draft',
+      progressPercentage: detailProgress(practice),
+      checkinCount: checkins.length,
+      minimumTargetCount: minimumTargetCount(practice),
+      receivedCommentCount: metrics.receivedByPractice.get(practice.id) ?? 0,
+      publishedCommentCount: metrics.publishedByUser.get(practice.userId) ?? 0,
+      lastActivityAt
+    };
+  }).sort((a, b) => (a.nickname === null ? 1 : 0) - (b.nickname === null ? 1 : 0) || (a.nickname ?? '').localeCompare(b.nickname ?? '', 'zh-Hant') || a.userId - b.userId || a.practiceTitle.localeCompare(b.practiceTitle, 'zh-Hant'));
   const versions = summaries.map(mapSummary);
   return {
     cohortId,
     cohort: { displayName: cohort.display_name, programName: cohort.program.name, startDate: cohort.start_date, endDate: cohort.end_date },
     phase: resolvePhase(cohort, timezone, now),
     finalizedAt: finalSnapshot?.computed_at ?? null,
-    overview: { participants: count(overview?.participants), activatedPractices: count(overview?.activated), checkins: count(overview?.checkins), comments: count(overview?.comments) },
+    overview: { participants, activatedPractices: data.practices.filter(practice => isStarted(practice.status)).length, checkins: inPeriod.length, comments: metrics.total },
     ai: {
       platformAvailable: aiBackendClient.isConfigured(),
       ownKey: {
@@ -149,17 +167,18 @@ const get = async (programId: number, cohortId: number, actorId: number, now = n
       platformUsedToday: usedToday
     },
     summary: { current: versions.find(version => version.isCurrent) ?? null, versions },
-    practiceOutcomes: practiceRows.map(row => ({ title: row.title, participants: count(row.participants), started: count(row.started), completed: count(row.completed), checkins: count(row.checkins), comments: count(row.comments) })),
-    participantProgress: participantRows.map(row => {
-      const checkinCount = count(row.checkin_count);
-      const targetCount = row.target_count ?? 0;
-      const lastActivityAt = [row.last_checkin_at, row.last_response_at].filter((value): value is Date => value instanceof Date).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+    practiceOutcomes: groups.map(group => {
+      const members = data.practices.filter(practice => practiceGroupKey(practice) === group.key);
       return {
-        userId: row.user_id, nickname: row.nickname, avatar: row.avatar, practiceId: row.practice_id, practiceTitle: row.practice_title, practiceStatus: row.practice_status ?? 'draft',
-        completedCount: targetCount > 0 ? Math.min(checkinCount, targetCount) : checkinCount, targetCount,
-        progressPercentage: Math.max(0, Math.round(row.progress ?? 0)), checkinCount, responseCount: count(row.response_count), publishedCommentCount: count(row.published_comment_count), lastActivityAt
+        key: group.key, templateId: group.templateId, practiceId: group.practiceId, title: group.title, startDate: group.startDate, endDate: group.endDate,
+        participants: members.length,
+        started: members.filter(practice => isStarted(practice.status)).length,
+        completed: members.filter(practice => practice.status === 'completed').length,
+        checkins: members.reduce((sum, practice) => sum + (inPeriodByPractice.get(practice.id) ?? 0), 0),
+        comments: members.reduce((sum, practice) => sum + (metrics.receivedByPractice.get(practice.id) ?? 0), 0)
       };
     }),
+    participantProgress: progressRows,
     generatedAt: now
   };
 };
