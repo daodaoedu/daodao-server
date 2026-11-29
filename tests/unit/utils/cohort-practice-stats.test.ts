@@ -4,6 +4,14 @@ import { attributeVisibleComments, commentMetrics, resolveStatsRange, type Stats
 const practice = (id: number, startDate: string | null, endDate: string | null, userId = id): StatsPractice => ({ id, userId, templateId: null, title: `p${id}`, startDate, endDate });
 
 describe('resolveStatsRange（FR-016）', () => {
+  it('clips a manual range to the in-scope practice periods so the shown range matches what is counted (TP-018)', () => {
+    // A 10/26–11/22：手動 09/28～11/29 → 有效 10/26～11/22
+    expect(resolveStatsRange([A], { from: '2026-09-28', to: '2026-11-29' }, '2026-11-26')).toEqual(expect.objectContaining({ from: '2026-10-26', to: '2026-11-22', isDefault: false }));
+    // A＋B（10/26–12/12）：手動 09/28～11/20 → 10/26～11/20
+    expect(resolveStatsRange([A, B], { from: '2026-09-28', to: '2026-11-20' }, '2026-11-26')).toEqual(expect.objectContaining({ from: '2026-10-26', to: '2026-11-20' }));
+    // 手動區間完全在實踐期間外：保留原值（查無資料），不產生反向區間
+    expect(resolveStatsRange([A], { from: '2026-01-01', to: '2026-01-31' }, '2026-11-26')).toEqual(expect.objectContaining({ from: '2026-01-01', to: '2026-01-31' }));
+  });
   const A = practice(1, '2026-10-26', '2026-11-22');
   const B = practice(2, '2026-11-15', '2026-12-12');
 

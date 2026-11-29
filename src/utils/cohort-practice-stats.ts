@@ -106,7 +106,7 @@ const maxOf = (values: string[]): string => values.reduce((a, b) => (b > a ? b :
 /**
  * FR-016 統計區間：
  * - 無手動日期：已開始實踐的 開始日～min(今天, 結束日) 的聯集外框；全部未開始時用預定期間並標示 notStarted
- * - 手動日期：缺的一端用預設補；結果保證 from ≤ to（不產生反向區間）
+ * - 手動日期：缺的一端用預設補；再與範圍內實踐期間外框取交集（TP-018）；結果保證 from ≤ to（不產生反向區間）
  */
 export const resolveStatsRange = (practices: StatsPractice[], query: { from?: string; to?: string }, today: string): ResolvedStatsRange => {
   const valid = practices.filter(hasValidPeriod);
@@ -125,6 +125,15 @@ export const resolveStatsRange = (practices: StatsPractice[], query: { from?: st
   if (from > to) {
     if (query.from && !query.to) to = from;
     else from = to;
+  }
+  // TP-018：手動篩選取有效交集——回傳區間裁到範圍內實踐期間的外框，畫面顯示與實際計算一致；完全沒有交集時保留原值（結果為空）
+  if ((query.from || query.to) && valid.length > 0) {
+    const clippedFrom = maxOf([from, minOf(valid.map(p => p.startDate))]);
+    const clippedTo = minOf([to, maxOf(valid.map(p => p.endDate))]);
+    if (clippedFrom <= clippedTo) {
+      from = clippedFrom;
+      to = clippedTo;
+    }
   }
   return { from, to, isDefault: !query.from && !query.to, notStarted };
 };
