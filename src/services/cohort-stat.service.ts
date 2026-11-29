@@ -18,7 +18,7 @@ export interface CohortMetrics {
 const count = (value: bigint | number | undefined): number => Number(value ?? 0);
 
 /** 期間快照指標；打卡逐筆只計所屬實踐起訖內的（daodao#576 FR-015，缺起訖的實踐 BETWEEN NULL 不計） */
-export const computeCohortMetrics =async (cohortId: number, periodStart: Date, periodEnd: Date): Promise<CohortMetrics> => {
+export const computeCohortMetrics = async (cohortId: number, periodStart: Date, periodEnd: Date): Promise<CohortMetrics> => {
   const [enrollmentRows, practiceRows, checkinRows, tagRows, hourRows, dailyRows, blockerRows, outcomeRows] = await Promise.all([
     prisma.$queryRaw<Array<{ enrolled: bigint; exited: bigint }>>`
       SELECT COUNT(*) FILTER (WHERE status IN ('joined','exited'))::bigint AS enrolled,
