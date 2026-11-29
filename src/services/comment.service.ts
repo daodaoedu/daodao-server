@@ -41,6 +41,7 @@ import { NOTIFICATION_TYPES } from '../constants/notification-type';
 import { loggerService } from './logging/logger.service';
 import { privacyService } from './privacy.service';
 import { canViewCommentSubject } from './comment-visibility';
+import { resolveCommentAuthorRole, toAuthorRoleView } from './comment-author-role';
 import { challengeAclService } from './challenge-acl.service';
 
 /**
@@ -102,7 +103,9 @@ export class CommentService implements CommentServiceInterface {
           content,
           visibility: visibility as string,
           parent_id: parentId || null,
-          user_id: userId
+          user_id: userId,
+          // 留言當時身分（daodao#576 FR-008）：寫入當下判定，之後身分變更不回頭改
+          author_role: await resolveCommentAuthorRole(tx, { targetType, targetInternalId: internalTargetId, userId })
         };
 
         const createdComment = await tx.comments.create({
@@ -1189,6 +1192,7 @@ export class CommentService implements CommentServiceInterface {
       createdAt: comment.created_at || new Date(),
       updatedAt: comment.updated_at || new Date(),
       parent_id: comment.parent_id,
+      authorRole: toAuthorRoleView(comment.author_role),
       user,
       replies: []
     };

@@ -57,6 +57,7 @@ const makeDbComment = (overrides: Partial<{
   parent_id: number | null;
   created_at: Date | null;
   updated_at: Date | null;
+  author_role: string | null;
   users: object;
 }> = {}) => ({
   id: 1,
@@ -66,6 +67,7 @@ const makeDbComment = (overrides: Partial<{
   content: '測試留言',
   visibility: 'public',
   parent_id: null,
+  author_role: null,
   created_at: new Date('2025-01-01T00:00:00Z'),
   updated_at: new Date('2025-01-01T00:00:00Z'),
   users: {

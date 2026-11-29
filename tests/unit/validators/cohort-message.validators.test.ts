@@ -1,10 +1,11 @@
-import { cohortParticipantCheckinsResponseSchema } from '../../../src/validators/cohort-message.validators';
+import { cohortParticipantCheckinsResponseSchema, sendCohortMessageSchema } from '../../../src/validators/cohort-message.validators';
 
 const response = (externalId: string | null) => ({
   participant: { userId: 77, nickname: '小島', avatar: null },
   practice: { id: 31, externalId, title: '每天寫下一件小事', startDate: null, endDate: null },
   total: 0,
-  items: []
+  items: [],
+  nextCursor: null
 });
 
 describe('cohortParticipantCheckinsResponseSchema', () => {
@@ -16,5 +17,30 @@ describe('cohortParticipantCheckinsResponseSchema', () => {
 
   it('keeps a missing external id as null so the client hides the check-in page link', () => {
     expect(cohortParticipantCheckinsResponseSchema.parse(response(null)).practice.externalId).toBeNull();
+  });
+});
+
+describe('sendCohortMessageSchema (daodao#576 FR-011、FR-023)', () => {
+  const base = { practiceId: 31, submissionId: '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b' };
+
+  it('accepts exactly 5000 characters and rejects 5001', () => {
+    expect(sendCohortMessageSchema.safeParse({ ...base, body: 'a'.repeat(5000) }).success).toBe(true);
+    expect(sendCohortMessageSchema.safeParse({ ...base, body: 'a'.repeat(5001) }).success).toBe(false);
+  });
+
+  it('rejects a whitespace-only body and trims the rest', () => {
+    expect(sendCohortMessageSchema.safeParse({ ...base, body: '  \n ' }).success).toBe(false);
+    expect(sendCohortMessageSchema.parse({ ...base, body: '  加油 ' }).body).toBe('加油');
+  });
+
+  it('requires practiceId and a UUID submissionId', () => {
+    expect(sendCohortMessageSchema.safeParse({ submissionId: base.submissionId, body: 'x' }).success).toBe(false);
+    expect(sendCohortMessageSchema.safeParse({ practiceId: 31, body: 'x' }).success).toBe(false);
+    expect(sendCohortMessageSchema.safeParse({ ...base, submissionId: 'abc', body: 'x' }).success).toBe(false);
+  });
+
+  it('no longer carries a category or template', () => {
+    const parsed = sendCohortMessageSchema.parse({ ...base, body: 'x', category: 'encourage', templateId: 3 });
+    expect(parsed).toEqual({ ...base, body: 'x' });
   });
 });
