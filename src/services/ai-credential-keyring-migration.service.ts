@@ -157,11 +157,19 @@ export async function buildKeyringBackup(store: KeyringMigrationStore, now = new
   };
 }
 
+/** 備份中是否有與目前信封完全相同的列（rollback 只能還原備份裡有的列） */
+const inBackup = (backup: KeyringBackupFile, organizationId: number, envelope: CredentialEnvelope): boolean =>
+  backup.rows.some(entry => entry.organizationId === organizationId && entry.version === envelope.version
+    && Buffer.from(entry.ciphertext, 'base64').equals(envelope.ciphertext)
+    && Buffer.from(entry.iv, 'base64').equals(envelope.iv)
+    && Buffer.from(entry.authTag, 'base64').equals(envelope.authTag));
+
 /**
- * apply：will_migrate 列用目標 keyring active 版本重新加密，CAS 寫入後立即用目標 keyring 解密驗證末四碼；
+ * apply：will_migrate 列用目標 keyring active 版本重新加密，CAS 寫入後立即用目標 keyring 解密，明文必須與原明文相同；
  * 驗證失敗就 CAS 寫回舊信封。其他分類不動。任一列失敗 → report.ok=false，但仍處理其他列。
+ * 傳入 backup 時，只遷移信封與備份完全相同的列；備份之後才寫入或變更的列不動（not_in_backup），確保每筆遷移都能 rollback。
  */
-export async function applyKeyringMigration(store: KeyringMigrationStore, source: EnvelopeEncryptionConfig, target: EnvelopeEncryptionConfig): Promise<KeyringMigrationReport> {
+export async function applyKeyringMigration(store: KeyringMigrationStore, source: EnvelopeEncryptionConfig, target: EnvelopeEncryptionConfig, backup?: KeyringBackupFile): Promise<KeyringMigrationReport> {
   assertDistinctKeyrings(source, target);
   const rows = await store.listEncryptedRows();
   const reports: KeyringMigrationRowReport[] = [];
@@ -173,6 +181,10 @@ export async function applyKeyringMigration(store: KeyringMigrationStore, source
       reports.push(failedClassification(classification) ? { ...base, outcome: KEYRING_MIGRATION_OUTCOMES.FAILED, reason: classification } : { ...base, outcome: KEYRING_MIGRATION_OUTCOMES.SKIPPED });
       continue;
     }
+    if (backup && !inBackup(backup, row.organizationId, original)) {
+      reports.push({ ...base, outcome: KEYRING_MIGRATION_OUTCOMES.FAILED, reason: 'not_in_backup' });
+      continue;
+    }
     const next = encryptEnvelope(plaintext, lighthouseAiCredentialAad(row.organizationId), target);
     if (!(await store.compareAndSwap(row.organizationId, original, next))) {
       reports.push({ ...base, outcome: KEYRING_MIGRATION_OUTCOMES.FAILED, reason: 'concurrent_change' });
@@ -181,7 +193,7 @@ export async function applyKeyringMigration(store: KeyringMigrationStore, source
     const written = await store.getRow(row.organizationId);
     const writtenEnvelope = written ? toEnvelope(written) : null;
     const verified = writtenEnvelope ? tryDecrypt(writtenEnvelope, row.organizationId, target) : null;
-    if (verified !== null && verified.slice(-4) === row.keyLast4) {
+    if (verified !== null && verified === plaintext) {
       reports.push({ ...base, outcome: KEYRING_MIGRATION_OUTCOMES.MIGRATED });
       continue;
     }

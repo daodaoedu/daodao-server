@@ -108,6 +108,19 @@ describe('Lighthouse AI credential keyring migration (FR-025, TP-029)', () => {
     expect(decryptRow(store.rows.get(2), lighthouse)).toBe('sk-user-reset-7777');
   });
 
+  it('with a backup, leaves rows written after the backup untouched so every migrated row can be rolled back', async () => {
+    const store = memoryStore([row(2, 'sk-old-aaaa1111', futureLetter)]);
+    const backup = await buildKeyringBackup(store);
+    store.rows.set(5, row(5, 'sk-late-dddd4444', futureLetter));
+    const report = await applyKeyringMigration(store, futureLetter, lighthouse, backup);
+    expect(report.ok).toBe(false);
+    expect(report.rows).toEqual([
+      expect.objectContaining({ organizationId: 2, outcome: 'migrated' }),
+      expect.objectContaining({ organizationId: 5, outcome: 'failed', reason: 'not_in_backup' })
+    ]);
+    expect(decryptRow(store.rows.get(5), futureLetter)).toBe('sk-late-dddd4444');
+  });
+
   it('refuses to run when the target keyring reuses Future Letter key material', async () => {
     const store = memoryStore([row(2, 'sk-old-aaaa1111', futureLetter)]);
     await expect(applyKeyringMigration(store, futureLetter, { activeVersion: 'v2', keys: new Map([['v2', Buffer.alloc(32, 11)]]) })).rejects.toThrow(/must not reuse/);

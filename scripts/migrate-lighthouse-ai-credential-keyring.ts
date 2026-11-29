@@ -66,7 +66,7 @@ async function main(): Promise<KeyringMigrationReport> {
     if (args.mode === 'rollback' && backup) return await rollbackKeyringMigration(store, backup, source, target);
     const snapshot = await buildKeyringBackup(store);
     writeFileSync(args.backupPath as string, JSON.stringify(snapshot, null, 2), { flag: 'wx', mode: 0o600 });
-    return await applyKeyringMigration(store, source, target);
+    return await applyKeyringMigration(store, source, target, snapshot);
   } finally {
     await client.end();
   }
