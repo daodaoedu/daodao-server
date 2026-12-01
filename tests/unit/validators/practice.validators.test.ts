@@ -70,6 +70,13 @@ describe('practice validators (#141 實踐建立流程優化)', () => {
       expect(updatePracticeSchema.safeParse({ practiceAction: '字'.repeat(200) }).success).toBe(true);
       expect(updatePracticeSchema.safeParse({ practiceAction: '字'.repeat(201) }).success).toBe(false);
     });
+
+    // daodao#590：分享設定必須跟期待文字一起送，避免只改分享而公開了作者沒看到的舊文字
+    it('update schema requires the expectation text whenever sharing changes', () => {
+      expect(updatePracticeSchema.safeParse({ expectedOutcomeShared: true }).success).toBe(false);
+      expect(updatePracticeSchema.safeParse({ expectedOutcome: '期待', expectedOutcomeShared: true }).success).toBe(true);
+      expect(updatePracticeSchema.safeParse({ expectedOutcome: null }).success).toBe(true);
+    });
   });
 
   describe('createPracticeSchema — templateId is preserved (regression: was silently stripped)', () => {
