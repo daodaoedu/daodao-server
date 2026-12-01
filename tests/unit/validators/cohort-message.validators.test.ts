@@ -26,6 +26,8 @@ describe('sendCohortMessageSchema (daodao#576 FR-011、FR-023)', () => {
   it('accepts exactly 5000 characters and rejects 5001', () => {
     expect(sendCohortMessageSchema.safeParse({ ...base, body: 'a'.repeat(5000) }).success).toBe(true);
     expect(sendCohortMessageSchema.safeParse({ ...base, body: 'a'.repeat(5001) }).success).toBe(false);
+    expect(sendCohortMessageSchema.safeParse({ ...base, body: '🌱'.repeat(2500) }).success).toBe(true);
+    expect(sendCohortMessageSchema.safeParse({ ...base, body: `${'🌱'.repeat(2500)}a` }).success).toBe(false);
   });
 
   it('rejects a whitespace-only body and trims the rest', () => {
