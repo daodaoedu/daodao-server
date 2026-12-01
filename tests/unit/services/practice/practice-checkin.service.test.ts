@@ -109,6 +109,8 @@ describe('Practice CheckIn Service', () => {
     cohort_resources_initialized_at: null,
     title: 'TypeScript 學習',
     practice_action: '閱讀技術書籍',
+    expected_outcome: null,
+    expected_outcome_shared: false,
     start_date: futureStart,
     end_date: futureEnd,
     duration_days: 14,
