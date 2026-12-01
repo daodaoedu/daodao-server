@@ -59,6 +59,8 @@ export interface PracticeResourceEntity {
 
 // Core practice entity interface - 基於 Prisma schema practices 表
 export interface PracticeEntity {
+  expectedOutcome?: string;
+  expectedOutcomeShared?: boolean;
   isCohortPractice?: boolean;
   /** 場次來源實踐不可複製，包含已解除場次關聯的實踐（只在詳情回傳） */
   isCopyRestricted?: boolean;
@@ -187,6 +189,8 @@ export interface BatchCreatePracticesResult {
 }
 
 export interface UpdatePracticeRequest {
+  expectedOutcome?: string | null;
+  expectedOutcomeShared?: boolean;
   title?: string;
   practiceAction?: string;
   startDate?: string;
