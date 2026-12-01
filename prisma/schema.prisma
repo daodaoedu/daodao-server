@@ -439,6 +439,8 @@ model practices {
   cohort_id                Int?
   title                    String                    @db.VarChar(100)
   practice_action          String?
+  expected_outcome         String?
+  expected_outcome_shared  Boolean                   @default(false)
   start_date               DateTime?                 @db.Date
   duration_days            Int?
   end_date                 DateTime?                 @db.Date

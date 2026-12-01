@@ -464,6 +464,10 @@ export async function findById(id: number, userId?: number, viewerRole = ''): Pr
     const isOwner = userId !== undefined && userId === practice.user_id;
 
     const practiceEntity: PracticeEntity = {
+      ...(isOwner || practice.expected_outcome_shared ? {
+        expectedOutcome: practice.expected_outcome ?? undefined,
+        expectedOutcomeShared: practice.expected_outcome_shared,
+      } : {}),
       id: practice.external_id || '',
       title: practice.title,
       // 前端據此隱藏「我也想實踐」並鎖定名稱／期間／隱私（FR-CC-09、FR-CC-10）
@@ -884,6 +888,10 @@ export async function update(id: number, data: UpdatePracticeRequest, userId: nu
 
     if (data.title !== undefined) updateData.title = data.title;
     if (data.practiceAction !== undefined) updateData.practice_action = data.practiceAction;
+    if (data.expectedOutcome !== undefined) {
+      updateData.expected_outcome = data.expectedOutcome?.trim() || null;
+      updateData.expected_outcome_shared = updateData.expected_outcome ? (data.expectedOutcomeShared ?? false) : false;
+    }
     if (data.otherContext !== undefined) updateData.other_context = data.otherContext;
 
     if (data.privacyStatus !== undefined) updateData.privacy_status = data.privacyStatus;
@@ -1074,6 +1082,8 @@ export async function update(id: number, data: UpdatePracticeRequest, userId: nu
     const resources = resourcesMap[id] || [];
 
     const practiceEntity: PracticeEntity = {
+      expectedOutcome: practice.expected_outcome ?? undefined,
+      expectedOutcomeShared: practice.expected_outcome_shared,
       id: practice.external_id || '',
       title: practice.title,
       practiceAction: practice.practice_action || undefined,
