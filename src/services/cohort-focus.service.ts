@@ -1,5 +1,6 @@
 import { ForbiddenError } from '../middleware/error.middleware';
 import { prisma } from './database/prisma.service';
+import { loggerService } from './logging/logger.service';
 import { listVisiblePracticeCommentsBatch } from './practice-comment-feed.service';
 
 /**
@@ -14,7 +15,6 @@ const FIRST_CHECKIN_WINDOW = 72 * HOUR;
 const BREAK_GAP = 72 * HOUR;
 const RECENT_WINDOW = 24 * HOUR;
 const MONTH = 720 * HOUR;
-const EXCLUDED_PRACTICE_STATUSES = ['archived', 'draft'];
 
 /** 場次封存：status 與 archived_at 任一成立即視為封存（封存動作兩者一起寫，PATCH 與舊資料可能只有其一） */
 export const isCohortArchived = (cohort: { status: string | null; archived_at: Date | null }): boolean =>
@@ -113,7 +113,7 @@ const get = async (programId: number, cohortId: number, actorId: number, now = n
   const practices = await prisma.practices.findMany({
     where: {
       cohort_id: cohortId, deleted_at: null,
-      status: { notIn: EXCLUDED_PRACTICE_STATUSES },
+      status: 'active',
       users: { cohort_enrollments: { some: { cohort_id: cohortId, status: 'joined' } } }
     },
     select: {
@@ -122,11 +122,20 @@ const get = async (programId: number, cohortId: number, actorId: number, now = n
       users: { select: { nickname: true, contacts: { select: { photo_url: true } } } }
     }
   });
+  const invalidPeriodIds: number[] = [];
   const active = practices.filter(p => {
-    const start = dateOnly(p.start_date);
-    const end = dateOnly(p.end_date);
-    return (start === null || start <= today) && (end === null || today <= end);
+    const start = p.start_date && Number.isFinite(p.start_date.getTime()) ? dateOnly(p.start_date) : null;
+    const end = p.end_date && Number.isFinite(p.end_date.getTime()) ? dateOnly(p.end_date) : null;
+    if (start === null || end === null || start > end) {
+      invalidPeriodIds.push(p.id);
+      return false;
+    }
+    return start <= today && today <= end;
   });
+  // Match period statistics: identify bad legacy data without inventing unbounded dates.
+  if (invalidPeriodIds.length > 0) {
+    loggerService.warn('Cohort practices without a valid period are excluded from focus', { cohortId, practiceIds: invalidPeriodIds });
+  }
   const checkins = active.length === 0 ? [] : await prisma.practice_checkins.findMany({
     where: { practice_id: { in: active.map(p => p.id) } },
     select: { id: true, practice_id: true, created_at: true, checkin_date: true }

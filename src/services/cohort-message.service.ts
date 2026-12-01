@@ -1,3 +1,4 @@
+import { Prisma, type practice_checkins } from '../../generated/prisma';
 import { LIGHTHOUSE_AUDIT_ACTIONS } from '../constants/audit-action';
 import { NOTIFICATION_TYPES } from '../constants/notification-type';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../middleware/error.middleware';
@@ -76,7 +77,7 @@ const decodeCursor = (raw: string): CheckinCursor => {
     if (typeof parsed === 'object' && parsed !== null) {
       const { createdAt, id } = parsed as { createdAt?: unknown; id?: unknown };
       const validDate = createdAt === null || (typeof createdAt === 'string' && !Number.isNaN(Date.parse(createdAt)));
-      if (validDate && typeof id === 'number' && Number.isInteger(id)) return { createdAt: createdAt as string | null, id };
+      if (validDate && typeof id === 'number' && Number.isInteger(id) && id >= 1 && id <= 2147483647) return { createdAt: createdAt as string | null, id };
     }
   } catch {
     // fall through
@@ -100,18 +101,32 @@ const listCheckins = async (programId: number, cohortId: number, actorId: number
   const practice = await assertPractice(cohortId, userId, practiceId);
   const limit = query.limit ?? 20;
   const cursor = query.cursor ? decodeCursor(query.cursor) : null;
-  const after = cursor === null ? {}
-    : cursor.createdAt === null
-      ? { created_at: null, id: { lt: cursor.id } }
-      : { OR: [{ created_at: { lt: new Date(cursor.createdAt) } }, { created_at: new Date(cursor.createdAt), id: { lt: cursor.id } }, { created_at: null }] };
+  if (cursor && !await prisma.practice_checkins.findFirst({ where: { id: cursor.id, practice_id: practiceId }, select: { id: true } })) {
+    throw new BadRequestError('分頁游標已失效，請重新載入紀錄');
+  }
+  // Read the boundary timestamp inside PostgreSQL: JS Date loses the stored microseconds.
+  // Scope both rows to this practice, and ignore the client timestamp (including null).
+  const after = cursor === null ? Prisma.empty : Prisma.sql`AND EXISTS (
+    SELECT 1 FROM practice_checkins boundary
+    WHERE boundary.id = ${cursor.id} AND boundary.practice_id = ${practiceId}
+      AND (
+        (boundary.created_at IS NULL AND pc.created_at IS NULL AND pc.id < boundary.id)
+        OR (boundary.created_at IS NOT NULL AND (
+          pc.created_at < boundary.created_at
+          OR (pc.created_at = boundary.created_at AND pc.id < boundary.id)
+          OR pc.created_at IS NULL
+        ))
+      )
+  )`;
   const [total, rows] = await Promise.all([
     prisma.practice_checkins.count({ where: { practice_id: practiceId } }),
-    prisma.practice_checkins.findMany({
-      where: { practice_id: practiceId, ...after },
-      orderBy: [{ created_at: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }],
-      take: limit + 1,
-      select: { id: true, checkin_date: true, mood: true, note: true, image_urls: true, created_at: true }
-    })
+    prisma.$queryRaw<Array<Pick<practice_checkins, 'id' | 'checkin_date' | 'mood' | 'note' | 'image_urls' | 'created_at'>>>(Prisma.sql`
+      SELECT pc.id, pc.checkin_date, pc.mood, pc.note, pc.image_urls, pc.created_at
+      FROM practice_checkins pc
+      WHERE pc.practice_id = ${practiceId} ${after}
+      ORDER BY pc.created_at DESC NULLS LAST, pc.id DESC
+      LIMIT ${limit + 1}
+    `)
   ]);
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
@@ -168,10 +183,15 @@ const sendMessage = async (programId: number, cohortId: number, actorId: number,
     if (!checkin) throw new NotFoundError('找不到此實踐的打卡');
   }
   const body = input.body.trim();
+  // PostgreSQL UUID equality is case-insensitive; receipt text and lock keys must agree.
+  const submissionId = input.submissionId.toLowerCase();
 
   const attempt = (): Promise<SendOutcome> => prisma.$transaction(async tx => {
+    // Serialize one logical submission even if deletion removes its message/unique key.
+    // Hash collisions only serialize unrelated submissions; actor and UUID still scope the receipt.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${actorId}::int, hashtext(${submissionId}))`;
     const existing = await tx.cohort_messages.findFirst({
-      where: { sender_user_id: actorId, submission_id: input.submissionId },
+      where: { sender_user_id: actorId, submission_id: submissionId },
       select: {
         id: true, cohort_id: true, recipient_user_id: true, practice_id: true, checkin_id: true, comment_id: true, sender_user_id: true, body: true, sent_at: true,
         sender: { select: { nickname: true } },
@@ -187,6 +207,14 @@ const sendMessage = async (programId: number, cohortId: number, actorId: number,
         : toMessageFeedItem(existing, input.practiceId, true);
       return { created: false, item };
     }
+    // Audit rows survive comment/message CASCADE deletion. Never recreate a deleted submission.
+    const receipts = await tx.$queryRaw<Array<{ id: bigint }>>`
+      SELECT id FROM audit_logs
+      WHERE admin_id = ${actorId} AND action_type = ${LIGHTHOUSE_AUDIT_ACTIONS.COHORT_MESSAGE_SENT}
+        AND new_value->>'submissionId' = ${submissionId}
+      LIMIT 1
+    `;
+    if (receipts?.length) throw new ConflictError('此留言已送出後刪除，請重新撰寫留言');
     const comment = await tx.comments.create({
       data: checkinId !== null
         ? { target_type: 'checkin', target_id: checkinId, user_id: actorId, content: body, visibility: 'private', parent_id: null, author_role: COMMENT_AUTHOR_ROLES.COACH }
@@ -196,14 +224,14 @@ const sendMessage = async (programId: number, cohortId: number, actorId: number,
     const message = await tx.cohort_messages.create({
       data: {
         cohort_id: cohortId, sender_user_id: actorId, recipient_user_id: userId, practice_id: input.practiceId,
-        checkin_id: checkinId, comment_id: comment.id, submission_id: input.submissionId, category: null, template_id: null, body
+        checkin_id: checkinId, comment_id: comment.id, submission_id: submissionId, category: null, template_id: null, body
       },
       select: { id: true }
     });
     await tx.$executeRaw`
       INSERT INTO audit_logs (admin_id, action_type, target_resource, target_id, new_value)
       VALUES (${actorId}, ${LIGHTHOUSE_AUDIT_ACTIONS.COHORT_MESSAGE_SENT}, 'cohort', ${String(cohortId)},
-              ${JSON.stringify({ messageId: message.id, commentId: comment.id, recipientUserId: userId, practiceId: input.practiceId, checkinId })}::jsonb)
+              ${JSON.stringify({ submissionId: submissionId, messageId: message.id, commentId: comment.id, recipientUserId: userId, practiceId: input.practiceId, checkinId })}::jsonb)
     `;
     return { created: true, item: toCommentFeedItem(comment, input.practiceId, message.id, true) };
   });

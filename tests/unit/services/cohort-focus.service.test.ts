@@ -93,7 +93,7 @@ describe('cohortFocusService.get', () => {
     prismaMock.practices.findMany
       .mockResolvedValueOnce([
         practice(31, 77, '2026-07-01', '2026-08-01'),
-        practice(32, 78, '2026-07-01', null),
+        practice(32, 78, '2026-07-01', '2026-08-01'),
         practice(33, 79, '2026-07-01', '2026-08-01'),
         practice(34, 80, '2026-07-01', '2026-08-01'),
         practice(35, 81, '2026-07-01', '2026-07-22') // ended yesterday in Taipei

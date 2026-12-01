@@ -39,6 +39,27 @@ beforeEach(() => {
 });
 
 describe('listVisiblePracticeComments', () => {
+  it.each([
+    [4, 50, ['c:201', 'c:202']],
+    [4, 60, ['c:203', 'c:204']],
+    [1, 50, []]
+  ])('preserves assigned mentor permissions from stored role %i and participant %i, with visible-parent rules', async (roleId, participantId, expected) => {
+    prismaMock.users.findUnique.mockResolvedValue({ role_id: roleId } as never);
+    prismaMock.mentor_participants.findMany.mockResolvedValue([{ participant_id: participantId }] as never);
+    prismaMock.cohort_messages.findMany.mockResolvedValue([]);
+    prismaMock.comments.findMany.mockResolvedValue([
+      comment(201, 50, 'practice', 31, { visibility: 'private' }),
+      comment(202, 50, 'practice', 31, { visibility: 'private', parent: 201 }),
+      comment(203, 60, 'practice', 31, { visibility: 'private' }),
+      comment(204, 50, 'practice', 31, { visibility: 'public', parent: 203 }),
+      comment(205, 60, 'practice', 31, { visibility: 'private', parent: 201 })
+    ] as never);
+    // Extra caller-supplied role cannot grant mentor access: the stored role is authoritative.
+    const untrustedRole = { id: 42, role: '4' };
+    const items = await listVisiblePracticeComments(31, untrustedRole, prismaMock);
+    expect(items.map(item => item.id).sort()).toEqual(expected);
+  });
+
   it('counts each real comment once across sources, includes replies and legacy messages, and excludes other practices and invisible comments', async () => {
     const items = await listVisiblePracticeComments(31, COACH, prismaMock);
     expect(items.map(i => i.id).sort()).toEqual(['c:100', 'c:101', 'c:104', 'c:105', 'm:9']);

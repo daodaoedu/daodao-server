@@ -35,7 +35,7 @@ export interface PracticeCommentFeedItem {
 /** 呼叫端必須已用 assertCoach 驗證 viewer 是該場次組織的有效成員 */
 export interface CoachViewer { id: number }
 
-type FeedDb = Pick<Prisma.TransactionClient, 'practices' | 'practice_checkins' | 'comments' | 'cohort_messages'>;
+type FeedDb = Pick<Prisma.TransactionClient, 'practices' | 'practice_checkins' | 'comments' | 'cohort_messages' | 'users' | 'mentor_participants'>;
 
 const commentSelect = {
   id: true, user_id: true, target_id: true, target_type: true, visibility: true, parent_id: true,
@@ -124,11 +124,18 @@ export const listVisiblePracticeCommentsBatch = async (practiceIds: number[], vi
   const ids = [...new Set(practiceIds)];
   const result = new Map<number, PracticeCommentFeedItem[]>(ids.map(id => [id, []]));
   if (ids.length === 0) return result;
-  const [practices, checkins, rawMessages] = await Promise.all([
+  const [practices, checkins, rawMessages, viewerUser] = await Promise.all([
     db.practices.findMany({ where: { id: { in: ids } }, select: { id: true, user_id: true } }),
     db.practice_checkins.findMany({ where: { practice_id: { in: ids } }, select: { id: true, practice_id: true } }),
-    db.cohort_messages.findMany({ where: { practice_id: { in: ids } }, select: messageSelect })
+    db.cohort_messages.findMany({ where: { practice_id: { in: ids } }, select: messageSelect }),
+    db.users.findUnique({ where: { id: viewer.id }, select: { role_id: true } })
   ]);
+  // Match the general comments API using current server-side identity, never a caller role hint.
+  const trustedViewer = { id: viewer.id, role: String(viewerUser?.role_id ?? '') };
+  const relations = trustedViewer.role === '4'
+    ? await db.mentor_participants.findMany({ where: { mentor_id: viewer.id }, select: { participant_id: true } })
+    : [];
+  const mentorParticipantIds = new Set((relations ?? []).map(relation => relation.participant_id));
   const ownerOf = new Map(practices.map(p => [p.id, p.user_id]));
   const checkinPractice = new Map(checkins.map(c => [c.id, c.practice_id]));
   // 只取寄給實踐擁有者的燈塔紀錄
@@ -160,7 +167,7 @@ export const listVisiblePracticeCommentsBatch = async (practiceIds: number[], vi
   };
   /** 頂層留言可見性：燈塔連結的留言沿用燈塔規則（有效組織成員可讀），其餘用一般留言權限 */
   const topLevelVisible = (c: FeedComment, practiceId: number): boolean =>
-    linkedMessage.has(c.id) || canViewCommentSubject(c, { id: viewer.id, role: '' }, ownerOf.get(practiceId) ?? -1);
+    linkedMessage.has(c.id) || canViewCommentSubject(c, trustedViewer, ownerOf.get(practiceId) ?? -1, mentorParticipantIds);
   const targetAvailable = (c: FeedComment, practiceId: number): boolean =>
     c.target_type !== 'checkin' || checkinPractice.get(c.target_id) === practiceId;
 
@@ -177,7 +184,7 @@ export const listVisiblePracticeCommentsBatch = async (practiceIds: number[], vi
     if (!parent || parent.parent_id !== null || parent.target_type !== c.target_type || parent.target_id !== c.target_id) continue;
     const practiceId = practiceOfTopLevel(parent);
     if (practiceId === undefined || !topLevelVisible(parent, practiceId)) continue;
-    if (!canViewCommentSubject(c, { id: viewer.id, role: '' }, ownerOf.get(practiceId) ?? -1)) continue;
+    if (!canViewCommentSubject(c, trustedViewer, ownerOf.get(practiceId) ?? -1, mentorParticipantIds)) continue;
     push(practiceId, toCommentFeedItem(c, practiceId, null, targetAvailable(c, practiceId)));
   }
   for (const m of messages) {

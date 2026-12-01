@@ -28,7 +28,7 @@ describe('cohortMessageService', () => {
     it('returns a page plus nextCursor when more check-ins exist, and null on the last page', async () => {
       givenCoachParticipantPractice();
       prismaMock.practice_checkins.count.mockResolvedValue(3);
-      prismaMock.practice_checkins.findMany.mockResolvedValueOnce(rows as never);
+      prismaMock.$queryRaw.mockResolvedValueOnce(rows);
       const first = await cohortMessageService.listCheckins(2, 8, 42, 77, 31, { limit: 2 });
       expect(first.total).toBe(3);
       expect(first.items.map(i => i.id)).toEqual([3, 2]);
@@ -36,7 +36,8 @@ describe('cohortMessageService', () => {
       expect(first.nextCursor).toEqual(expect.any(String));
       expect(first.practice).toEqual(expect.objectContaining({ externalId: practice.external_id, title: '每天寫下一件小事' }));
 
-      prismaMock.practice_checkins.findMany.mockResolvedValueOnce([rows[2]] as never);
+      prismaMock.practice_checkins.findFirst.mockResolvedValueOnce({ id: 2 } as never);
+      prismaMock.$queryRaw.mockResolvedValueOnce([rows[2]]);
       const second = await cohortMessageService.listCheckins(2, 8, 42, 77, 31, { limit: 2, cursor: first.nextCursor ?? undefined });
       expect(second.items.map(i => i.id)).toEqual([1]);
       expect(second.nextCursor).toBeNull();
