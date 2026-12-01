@@ -736,6 +736,49 @@ describe('Practice Service', () => {
       await expect(update(999, mockUpdateRequest, 1)).rejects.toThrow('實踐不存在');
     });
 
+    // daodao#590 AC-03／AC-04：期待文字與分享一起儲存；清空或只有空白時回到私人空白
+    describe('expected outcome', () => {
+      const savedData = async (request: Parameters<typeof update>[1]): Promise<Record<string, unknown>> => {
+        prismaMock.practices.findUnique.mockResolvedValue({
+          id: 1, user_id: 1, status: 'not_started', practice_time_periods: [], created_at: new Date(), deleted_at: null
+        } as any);
+        prismaMock.practice_checkins.count.mockResolvedValue(0);
+        prismaMock.practices.update.mockResolvedValue({
+          id: 1, external_id: 'practice-uuid', title: 'T', status: 'not_started', practice_time_periods: [],
+          created_at: new Date(), deleted_at: null, expected_outcome: null, expected_outcome_shared: false,
+          users: { id: 1, external_id: 'user-1', nickname: 'Test', contacts: null, user_positions: [] }
+        } as any);
+        prismaMock.comments.groupBy.mockResolvedValue([]);
+        prismaMock.entity_tags.findMany.mockResolvedValue([]);
+        prismaMock.practice_checkins.groupBy.mockResolvedValue([]);
+        await update(1, request, 1);
+        return prismaMock.practices.update.mock.calls[0][0].data as Record<string, unknown>;
+      };
+
+      it.each([
+        { request: { expectedOutcome: '  聽懂 podcast  ', expectedOutcomeShared: true }, outcome: '聽懂 podcast', shared: true },
+        { request: { expectedOutcome: '聽懂 podcast', expectedOutcomeShared: false }, outcome: '聽懂 podcast', shared: false },
+        { request: { expectedOutcome: '   ', expectedOutcomeShared: true }, outcome: null, shared: false },
+        { request: { expectedOutcome: null, expectedOutcomeShared: true }, outcome: null, shared: false },
+      ])('saves $request as outcome=$outcome shared=$shared', async ({ request, outcome, shared }) => {
+        const data = await savedData(request);
+        expect(data.expected_outcome).toBe(outcome);
+        expect(data.expected_outcome_shared).toBe(shared);
+      });
+
+      it('leaves the expectation untouched when other fields are updated', async () => {
+        const data = await savedData({ title: 'Renamed' });
+        expect(data).not.toHaveProperty('expected_outcome');
+        expect(data).not.toHaveProperty('expected_outcome_shared');
+      });
+
+      it('rejects a non-owner changing the expectation', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue({ id: 1, user_id: 2, status: 'not_started', deleted_at: null } as any);
+        await expect(update(1, { expectedOutcome: 'x', expectedOutcomeShared: true }, 1)).rejects.toThrow('沒有權限修改此實踐');
+        expect(prismaMock.practices.update).not.toHaveBeenCalled();
+      });
+    });
+
     it('should throw error when user lacks permission', async () => {
       const mockPractice = { id: 1, user_id: 2, status: 'not_started', deleted_at: null }; // Different user
 
