@@ -760,6 +760,8 @@ describe('Practice Service', () => {
         { request: { expectedOutcome: '聽懂 podcast', expectedOutcomeShared: false }, outcome: '聽懂 podcast', shared: false },
         { request: { expectedOutcome: '   ', expectedOutcomeShared: true }, outcome: null, shared: false },
         { request: { expectedOutcome: null, expectedOutcomeShared: true }, outcome: null, shared: false },
+        // 只送新文字、沒帶分享設定：不能沿用舊的「公開」把作者沒確認過的新文字公開
+        { request: { expectedOutcome: '改寫後的期待' }, outcome: '改寫後的期待', shared: false },
       ])('saves $request as outcome=$outcome shared=$shared', async ({ request, outcome, shared }) => {
         const data = await savedData(request);
         expect(data.expected_outcome).toBe(outcome);

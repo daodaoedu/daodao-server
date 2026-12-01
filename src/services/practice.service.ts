@@ -890,7 +890,7 @@ export async function update(id: number, data: UpdatePracticeRequest, userId: nu
     if (data.practiceAction !== undefined) updateData.practice_action = data.practiceAction;
     if (data.expectedOutcome !== undefined) {
       updateData.expected_outcome = data.expectedOutcome?.trim() || null;
-      updateData.expected_outcome_shared = updateData.expected_outcome ? data.expectedOutcomeShared : false;
+      updateData.expected_outcome_shared = updateData.expected_outcome ? (data.expectedOutcomeShared ?? false) : false;
     }
     if (data.otherContext !== undefined) updateData.other_context = data.otherContext;
 
