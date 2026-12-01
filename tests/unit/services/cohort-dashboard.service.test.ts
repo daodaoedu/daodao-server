@@ -85,6 +85,16 @@ describe('cohortDashboardService — 打卡依實踐期間（FR-015, TP-017）',
     expect(result.kpi).toEqual({ enrolled: 2, activated: 1, activeThisWeek: 1 });
   });
 
+  it('computes activeThisWeek using the organization calendar week instead of UTC week (FR-017)', async () => {
+    // 2026-11-29T17:00:00Z = 台北 2026-11-30（週一）01:00
+    seed([B], [
+      { id: 51, practice: 102, user: 2, date: '2026-11-29' }, // 上週日（台北）
+      { id: 52, practice: 102, user: 3, date: '2026-11-30' } // 本週一（台北），即使 UTC 仍是週日
+    ]);
+    const result = await cohortDashboardService.get(2, 8, coach, {}, new Date('2026-11-29T17:00:00.000Z'));
+    expect(result.kpi.activeThisWeek).toBe(1);
+  });
+
   it('rejects a cohort outside the actor organizations', async () => {
     prismaMock.cohorts.findFirst.mockResolvedValue(null);
     await expect(cohortDashboardService.get(2, 8, coach, {}, taipeiNoon('2026-11-26'))).rejects.toBeInstanceOf(ForbiddenError);

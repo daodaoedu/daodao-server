@@ -1,4 +1,4 @@
-import { attributeVisibleComments, commentMetrics, resolveStatsRange, type StatsPractice } from '@/utils/cohort-practice-stats';
+import { attributeVisibleComments, calendarDayIn, commentMetrics, resolveStatsRange, weekStartDay, type StatsPractice } from '@/utils/cohort-practice-stats';
 
 /** daodao#576 純規則：期望值依 FRD TP-018、TP-024、TP-035 推導 */
 const practice = (id: number, startDate: string | null, endDate: string | null, userId = id): StatsPractice => ({ id, userId, templateId: null, title: `p${id}`, startDate, endDate });
@@ -66,5 +66,19 @@ describe('commentMetrics（FR-013, TP-024）', () => {
       row(4, 20, 'checkin', 100, 1)
     ], coach);
     expect(comments.map(comment => comment.id)).toEqual([1]);
+  });
+});
+
+describe('weekStartDay（FR-017 本週依組織時區）', () => {
+  it('a Taipei Monday 01:00 check-in belongs to this week, not last week', () => {
+    const mondayEarlyTaipei = new Date('2026-11-29T17:00:00.000Z'); // 台北 11/30（週一）01:00
+    const today = calendarDayIn(mondayEarlyTaipei, 'Asia/Taipei');
+    expect(today).toBe('2026-11-30');
+    expect(weekStartDay(today)).toBe('2026-11-30');
+  });
+
+  it('returns the Monday of the same week for mid-week and Sunday', () => {
+    expect(weekStartDay('2026-12-02')).toBe('2026-11-30');
+    expect(weekStartDay('2026-12-06')).toBe('2026-11-30');
   });
 });

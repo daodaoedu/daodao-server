@@ -4,12 +4,11 @@ import type { AuthUser } from '../types/comment.types';
 import { inclusiveEndDate } from '../utils/date-utils';
 import {
   calendarDayIn, commentMetrics, dateColumnDay, firstCheckinDates, hasValidPeriod, hourIn, isWithinPracticePeriod,
-  practiceGroupKey, practiceGroupOptions, resolveStatsRange, scopedCheckins, shiftDay, toViewer,
+  practiceGroupKey, practiceGroupOptions, resolveStatsRange, scopedCheckins, shiftDay, toViewer, weekStartDay,
   type PracticeGroupOption, type StatsCheckin, type StatsPractice
 } from '../utils/cohort-practice-stats';
 import type { CohortDashboardQuery, CohortParticipantsQuery } from '../validators/cohort-dashboard.validators';
 import { APP_TIMEZONE } from './cohort-run-state';
-import { startOfWeekUtc } from './cohort-stat.service';
 import { loadCohortPracticeData, type LoadedPractice } from './cohort-practice-data.service';
 import { prisma } from './database/prisma.service';
 
@@ -95,7 +94,8 @@ const getDashboard = async (programId: number, cohortId: number, actor: number |
   });
   const scopeInPeriod = inPeriod.filter(checkin => scopeIds.has(checkin.practiceId));
   const inRange = scopedCheckins(scopeInPeriod, scope, range);
-  const weekStart = startOfWeekUtc(now);
+  // 本週依組織時區的日曆週（週一起）與打卡日判斷，不用 UTC 週界（FR-017）
+  const weekStart = weekStartDay(today);
 
   const tagRows = scope.length === 0 ? [] : await prisma.$queryRaw<Array<{ tag: string; count: bigint }>>`
     SELECT t.name AS tag, COUNT(*)::bigint AS count
@@ -125,7 +125,7 @@ const getDashboard = async (programId: number, cohortId: number, actor: number |
     kpi: {
       enrolled,
       activated: new Set(scopeInPeriod.map(checkin => checkin.userId)).size,
-      activeThisWeek: new Set(scopeInPeriod.filter(checkin => checkin.createdAt !== null && checkin.createdAt >= weekStart).map(checkin => checkin.userId)).size
+      activeThisWeek: new Set(scopeInPeriod.filter(checkin => checkin.checkinDate >= weekStart && checkin.checkinDate <= today).map(checkin => checkin.userId)).size
     },
     checkins: inRange.length,
     practiceOverview: options.map(option => overviewRow(option, overviewByKey.get(option.key) ?? [])),

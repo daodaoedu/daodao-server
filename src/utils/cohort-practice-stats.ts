@@ -89,6 +89,17 @@ export const hasValidPeriod = (practice: Pick<StatsPractice, 'startDate' | 'endD
 export const calendarDayIn = (value: Date, timezone: string): string =>
   new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(value);
 
+/**
+ * 日曆日所在週的週一（YYYY-MM-DD）；傳入組織時區的「今天」即得組織時區的本週起點（FR-017）
+ * @param day - 日曆日 YYYY-MM-DD
+ * @returns 同週週一
+ */
+export const weekStartDay = (day: string): string => {
+  const value = new Date(`${day}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() - ((value.getUTCDay() + 6) % 7));
+  return value.toISOString().slice(0, 10);
+};
+
 /** 某時刻在指定時區的小時（0–23） */
 export const hourIn = (value: Date, timezone: string): number =>
   Number(new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: '2-digit', hourCycle: 'h23' }).format(value));
