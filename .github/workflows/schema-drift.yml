@@ -69,6 +69,11 @@ jobs:
           [[ -z "$FRONTEND_REF" || "$FRONTEND_REF" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [[ -z "$FRONTEND_REF" || -n "$STORAGE_REF" ]] || exit 1
 
+      - name: Read canonical test schema revision
+        id: database
+        if: steps.select.outputs.schema == 'true' && github.event_name == 'pull_request'
+        run: python3 .github/scripts/test-database-config.py >> "$GITHUB_OUTPUT"
+
       # Requires a PAT with read access to daodao-storage.
       # Create a fine-grained PAT at https://github.com/settings/tokens
       # and store it as the STORAGE_REPO_PAT repository secret.
@@ -79,7 +84,7 @@ jobs:
           persist-credentials: false
           repository: daodaoedu/daodao-storage
           path: _storage
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.storage_ref || 'dev' }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.storage_ref || github.event_name == 'pull_request' && steps.database.outputs.storage_ref || 'dev' }}
           token: ${{ secrets.GIT_HUB_ACCESS_TOKEN }}
           fetch-depth: 1
 
