@@ -82,6 +82,7 @@ jest.mock('@/services/city.service', () => ({
 }));
 
 import { userService } from '@/services/user.service';
+import { verifyEmailVerificationToken } from '@/services/email-verification-token.service';
 import { mockResponses, PRISMA_ERRORS, mockPrismaError } from '@tests/utils/prisma-mock';
 import { createTestUser, createTestUsers, createTestUserWithRelations, createApiResponse } from '@tests/utils/test-factories';
 
@@ -319,6 +320,31 @@ describe('User Service', () => {
         expect.any(String),
         expect.any(Number)
       );
+    });
+
+    it('puts a verification-only token in the email link, not the returned login token', async () => {
+      process.env.JWT_SECRET = process.env.JWT_SECRET || 'unit-test-secret';
+      const tempUser = createTestTempUser();
+      const newUser = createTestUserWithRelations({
+        contacts: { email: tempUser.email }
+      });
+      prismaMock.temp_users.findUnique.mockResolvedValue(tempUser);
+      prismaMock.users.findFirst.mockResolvedValue(null);
+      prismaMock.basic_info.create.mockResolvedValue(createTestBasicInfo());
+      prismaMock.contacts.create.mockResolvedValue(createTestContact());
+      prismaMock.users.create.mockResolvedValue(newUser);
+      prismaMock.users.findUnique.mockResolvedValue(newUser);
+
+      const result = await userService.createUser({ ...validUserData, isSendEmail: true }, '1');
+
+      const link = mockEmailService.sendVerificationEmail.mock.calls[0][1] as string;
+      const emailedToken = new URL(link).searchParams.get('token') as string;
+      expect(emailedToken).not.toBe(result.data?.token);
+      expect(verifyEmailVerificationToken(emailedToken)).toEqual({
+        ok: true,
+        userId: newUser.id,
+        externalId: newUser.external_id
+      });
     });
 
     it('should handle database transaction errors', async () => {

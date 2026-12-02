@@ -5,6 +5,10 @@
 
 import { Request, Response } from 'express';
 import { jwtService } from '../services/jwt.service';
+import {
+  generateEmailVerificationToken,
+  verifyEmailVerificationToken
+} from '../services/email-verification-token.service';
 import { emailService } from '../services/email/email.service';
 import { sendWelcomeEmailInBackground } from '../services/email/welcome-email.service';
 import { authService } from '../services/auth/auth.service';
@@ -459,16 +463,16 @@ export const verifyEmail = asyncHandler(async (req: Request, res: Response) => {
   try {
     const cleanedToken = token.replace('Bearer', '').trim();
 
-    const decoded = jwtService.verifyToken(cleanedToken);
+    const decoded = verifyEmailVerificationToken(cleanedToken);
 
-    if (decoded.error) {
+    if (!decoded.ok) {
       throw new BadRequestError('無效的驗證令牌');
     }
 
     // 使用 external_id 查找用戶
-    const userResponse = await authService.findUserByExternalId(decoded._id || '');
+    const userResponse = await authService.findUserByExternalId(decoded.externalId);
 
-    if (!userResponse.success || !userResponse.data) {
+    if (!userResponse.success || !userResponse.data || userResponse.data.id !== decoded.userId) {
       throw new NotFoundError('用戶不存在');
     }
 
@@ -524,16 +528,16 @@ export const verifyEmailGet = asyncHandler(async (req: Request, res: Response) =
   try {
     const cleanedToken = token.replace('Bearer', '').trim();
 
-    const decoded = jwtService.verifyToken(cleanedToken);
+    const decoded = verifyEmailVerificationToken(cleanedToken);
 
-    if (decoded.error) {
+    if (!decoded.ok) {
       return res.redirect(`${frontendUrl}/auth/verify-email?status=error&message=invalid_token`);
     }
 
     // 使用 external_id 查找用戶
-    const userResponse = await authService.findUserByExternalId(decoded._id || '');
+    const userResponse = await authService.findUserByExternalId(decoded.externalId);
 
-    if (!userResponse.success || !userResponse.data) {
+    if (!userResponse.success || !userResponse.data || userResponse.data.id !== decoded.userId) {
       return res.redirect(`${frontendUrl}/auth/verify-email?status=error&message=user_not_found`);
     }
 
@@ -589,16 +593,15 @@ export const resendVerificationEmail = asyncHandler(async (req: Request, res: Re
     }
   });
 
-  if (user && !user.verified) {
-    const newToken = jwtService.generateToken({
+  if (user && !user.verified && user.external_id) {
+    const verificationToken = generateEmailVerificationToken({
       id: user.id,
-      _id: user.external_id || '',
-      isTemp: false,
+      externalId: user.external_id,
     });
 
     await emailService.sendVerificationEmail(
       email,
-      `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${newToken}`,
+      `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${encodeURIComponent(verificationToken)}`,
       user.nickname || undefined,
       user.id
     );
