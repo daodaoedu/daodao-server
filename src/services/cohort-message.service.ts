@@ -1,44 +1,45 @@
+import { Prisma, type practice_checkins } from '../../generated/prisma';
 import { LIGHTHOUSE_AUDIT_ACTIONS } from '../constants/audit-action';
 import { NOTIFICATION_TYPES } from '../constants/notification-type';
-import { ForbiddenError, NotFoundError } from '../middleware/error.middleware';
-import type { CohortMessageCategory, CreateCohortMessageTemplateInput, SendCohortMessageInput } from '../validators/cohort-message.validators';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../middleware/error.middleware';
+import type { CohortParticipantCheckinsQuery, SendCohortMessageInput } from '../validators/cohort-message.validators';
+import { isCohortArchived } from './cohort-focus.service';
+import { COMMENT_AUTHOR_ROLES } from './comment-author-role';
 import { prisma } from './database/prisma.service';
 import { notificationEventService } from './notification-event.service';
+import { listVisiblePracticeComments, toCommentFeedItem, toMessageFeedItem, type PracticeCommentFeedItem } from './practice-comment-feed.service';
 
 /**
- * 今日焦點的三個互動（FRD 3.5）：
- * - 打卡紀錄抽屜：帶領人看「某參與者 × 某實踐」的所有打卡（FR-TF-04）
- * - 訊息紀錄／送出訊息：以參與者為軸的 cohort_messages（FR-TF-05/06），不綁單則打卡
- * - 訊息範本：組織共享的 cohort_message_templates（FR-TF-06）
+ * 今日焦點的抽屜互動（daodao#576）：
+ * - 打卡紀錄：帶領人看「某參與者 × 某實踐」的打卡，keyset 分頁
+ * - 整合留言紀錄：某參與者 × 某實踐全部可見留言（與焦點角標同一口徑）
+ * - 送出留言：指定實踐或其中一筆打卡，以 submissionId 冪等
  */
 
 const personSelect = { id: true, nickname: true, contacts: { select: { photo_url: true } } } as const;
 const mapPerson = (user: { id: number; nickname: string | null; contacts: { photo_url: string | null } | null }) => ({ userId: user.id, nickname: user.nickname, avatar: user.contacts?.photo_url ?? null });
-const messageSelect = {
-  id: true, cohort_id: true, recipient_user_id: true, sender_user_id: true, practice_id: true, template_id: true, category: true, body: true, sent_at: true,
-  sender: { select: { nickname: true } }, practice: { select: { title: true, practice_templates: { select: { title: true } } } }
-} as const;
-type MessageRow = { id: number; cohort_id: number; recipient_user_id: number | null; sender_user_id: number | null; practice_id: number | null; template_id: number | null; category: string; body: string; sent_at: Date; sender: { nickname: string | null } | null; practice: { title: string; practice_templates: { title: string } | null } | null };
-const asCategory = (value: string): CohortMessageCategory => {
-  if (value === 'encourage' || value === 'celebrate') return value;
-  throw new Error(`Invalid cohort message category: ${value}`);
-};
-const mapMessage = (row: MessageRow) => ({
-  id: row.id, cohortId: row.cohort_id, recipientUserId: row.recipient_user_id,
-  senderUserId: row.sender_user_id, senderNickname: row.sender?.nickname ?? null,
-  practiceId: row.practice_id, practiceTitle: row.practice?.practice_templates?.title ?? row.practice?.title ?? null, templateId: row.template_id,
-  category: asCategory(row.category), body: row.body, sentAt: row.sent_at
-});
 
+/**
+ * 呼叫者必須是場次所屬組織的成員且組織 active
+ * @param programId - 方案 id
+ * @param cohortId - 場次 id
+ * @param actorId - 呼叫者
+ * @returns 場次資訊
+ */
 const assertCoach = async (programId: number, cohortId: number, actorId: number) => {
   const cohort = await prisma.cohorts.findFirst({
     where: { id: cohortId, program_id: programId, program: { organization: { status: 'active', organization_members: { some: { user_id: actorId } } } } },
-    select: { id: true, display_name: true, program: { select: { organization_id: true } } }
+    select: { id: true, display_name: true, status: true, archived_at: true }
   });
   if (!cohort) throw new ForbiddenError('無權限操作此場次');
   return cohort;
 };
-/** 參與者必須是本場次已加入的成員（曾退出／被移除的看不到內容層） */
+/**
+ * 參與者必須是本場次已加入的成員（曾退出／被移除的看不到內容層）
+ * @param cohortId - 場次 id
+ * @param userId - 參與者
+ * @returns 參與者摘要
+ */
 const assertParticipant = async (cohortId: number, userId: number) => {
   const enrollment = await prisma.cohort_enrollments.findFirst({
     where: { cohort_id: cohortId, user_id: userId, status: 'joined' },
@@ -47,103 +48,223 @@ const assertParticipant = async (cohortId: number, userId: number) => {
   if (!enrollment?.user) throw new NotFoundError('找不到此參與者');
   return mapPerson(enrollment.user);
 };
-const assertOrganization = async (organizationId: number, actorId: number): Promise<void> => {
-  const organization = await prisma.organization.findFirst({ where: { id: organizationId, organization_members: { some: { user_id: actorId } } }, select: { status: true } });
-  if (!organization) throw new ForbiddenError('無權限存取此組織');
-  if (organization.status !== 'active') throw new ForbiddenError('此組織目前已停權');
-};
-
-/** 打卡紀錄抽屜（FR-TF-04）：依日期由新到舊 */
-const listCheckins = async (programId: number, cohortId: number, actorId: number, userId: number, practiceId: number) => {
-  await assertCoach(programId, cohortId, actorId);
-  const participant = await assertParticipant(cohortId, userId);
+/**
+ * 實踐必須屬於該參與者、在本場次且未刪除
+ * @param cohortId - 場次 id
+ * @param userId - 參與者
+ * @param practiceId - 實踐 id
+ * @returns 實踐
+ */
+const assertPractice = async (cohortId: number, userId: number, practiceId: number) => {
   const practice = await prisma.practices.findFirst({
     where: { id: practiceId, cohort_id: cohortId, user_id: userId, deleted_at: null },
     select: { id: true, external_id: true, title: true, start_date: true, end_date: true, practice_templates: { select: { title: true } } }
   });
   if (!practice) throw new NotFoundError('找不到此參與者的實踐');
-  const items = await prisma.practice_checkins.findMany({
-    where: { practice_id: practiceId },
-    orderBy: [{ checkin_date: 'desc' }, { created_at: 'desc' }],
-    select: { id: true, checkin_date: true, mood: true, note: true, image_urls: true, created_at: true }
-  });
+  return practice;
+};
+
+type CheckinCursor = { createdAt: string | null; id: number };
+const encodeCursor = (cursor: CheckinCursor): string => Buffer.from(JSON.stringify(cursor)).toString('base64url');
+/**
+ * 解開打卡分頁游標
+ * @param raw - 游標字串
+ * @returns 游標內容
+ */
+const decodeCursor = (raw: string): CheckinCursor => {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (typeof parsed === 'object' && parsed !== null) {
+      const { createdAt, id } = parsed as { createdAt?: unknown; id?: unknown };
+      const validDate = createdAt === null || (typeof createdAt === 'string' && !Number.isNaN(Date.parse(createdAt)));
+      if (validDate && typeof id === 'number' && Number.isInteger(id) && id >= 1 && id <= 2147483647) return { createdAt: createdAt as string | null, id };
+    }
+  } catch {
+    // fall through
+  }
+  throw new BadRequestError('無效的分頁游標');
+};
+
+/**
+ * 打卡紀錄（FR-006）：依 created_at 新到舊、id 新到舊；created_at 缺值排最後
+ * @param programId - 方案 id
+ * @param cohortId - 場次 id
+ * @param actorId - 帶領人
+ * @param userId - 參與者
+ * @param practiceId - 實踐 id
+ * @param query - 分頁參數
+ * @returns 打卡紀錄頁
+ */
+const listCheckins = async (programId: number, cohortId: number, actorId: number, userId: number, practiceId: number, query: Partial<CohortParticipantCheckinsQuery> = {}) => {
+  await assertCoach(programId, cohortId, actorId);
+  const participant = await assertParticipant(cohortId, userId);
+  const practice = await assertPractice(cohortId, userId, practiceId);
+  const limit = query.limit ?? 20;
+  const cursor = query.cursor ? decodeCursor(query.cursor) : null;
+  if (cursor && !await prisma.practice_checkins.findFirst({ where: { id: cursor.id, practice_id: practiceId }, select: { id: true } })) {
+    throw new BadRequestError('分頁游標已失效，請重新載入紀錄');
+  }
+  // Read the boundary timestamp inside PostgreSQL: JS Date loses the stored microseconds.
+  // Scope both rows to this practice, and ignore the client timestamp (including null).
+  const after = cursor === null ? Prisma.empty : Prisma.sql`AND EXISTS (
+    SELECT 1 FROM practice_checkins boundary
+    WHERE boundary.id = ${cursor.id} AND boundary.practice_id = ${practiceId}
+      AND (
+        (boundary.created_at IS NULL AND pc.created_at IS NULL AND pc.id < boundary.id)
+        OR (boundary.created_at IS NOT NULL AND (
+          pc.created_at < boundary.created_at
+          OR (pc.created_at = boundary.created_at AND pc.id < boundary.id)
+          OR pc.created_at IS NULL
+        ))
+      )
+  )`;
+  const [total, rows] = await Promise.all([
+    prisma.practice_checkins.count({ where: { practice_id: practiceId } }),
+    prisma.$queryRaw<Array<Pick<practice_checkins, 'id' | 'checkin_date' | 'mood' | 'note' | 'image_urls' | 'created_at'>>>(Prisma.sql`
+      SELECT pc.id, pc.checkin_date, pc.mood, pc.note, pc.image_urls, pc.created_at
+      FROM practice_checkins pc
+      WHERE pc.practice_id = ${practiceId} ${after}
+      ORDER BY pc.created_at DESC NULLS LAST, pc.id DESC
+      LIMIT ${limit + 1}
+    `)
+  ]);
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
   return {
     participant,
     practice: { id: practice.id, externalId: practice.external_id ?? null, title: practice.practice_templates?.title ?? practice.title, startDate: practice.start_date, endDate: practice.end_date },
-    total: items.length,
-    items: items.map(item => ({ id: item.id, checkinDate: item.checkin_date, mood: item.mood, note: item.note, imageUrls: item.image_urls, createdAt: item.created_at }))
+    total,
+    items: page.map(item => ({ id: item.id, checkinDate: item.checkin_date, createdAt: item.created_at, note: item.note, mood: item.mood, imageUrls: item.image_urls })),
+    nextCursor: rows.length > limit && last ? encodeCursor({ createdAt: last.created_at ? last.created_at.toISOString() : null, id: last.id }) : null
   };
 };
 
-/** 訊息紀錄 modal（FR-TF-05）：與某參與者的往來，由新到舊 */
-const listMessages = async (programId: number, cohortId: number, actorId: number, userId: number) => {
+/**
+ * 整合留言紀錄（FR-006、FR-013）：只含指定實踐
+ * @param programId - 方案 id
+ * @param cohortId - 場次 id
+ * @param actorId - 帶領人
+ * @param userId - 參與者
+ * @param practiceId - 實踐 id
+ * @returns 整合紀錄
+ */
+const listMessages = async (programId: number, cohortId: number, actorId: number, userId: number, practiceId: number) => {
   await assertCoach(programId, cohortId, actorId);
   const participant = await assertParticipant(cohortId, userId);
-  const rows = await prisma.cohort_messages.findMany({ where: { cohort_id: cohortId, recipient_user_id: userId }, orderBy: { sent_at: 'desc' }, select: messageSelect });
-  return { participant, total: rows.length, items: rows.map(mapMessage) };
+  await assertPractice(cohortId, userId, practiceId);
+  const items = await listVisiblePracticeComments(practiceId, { id: actorId });
+  return { participant, practiceId, total: items.length, items };
 };
 
-/** 送出鼓勵／訊息（FR-TF-06）：存 cohort_messages（帶 practiceId 時同步寫成該實踐的留言）、發 in-app 通知、寫審計 */
-const sendMessage = async (programId: number, cohortId: number, actorId: number, userId: number, input: SendCohortMessageInput) => {
+const isUniqueViolation = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
+
+type SendOutcome = { created: boolean; item: PracticeCommentFeedItem };
+
+/**
+ * 送出留言（FR-010～012、014、020、023）：建立私密 comment（target＝打卡或實踐）與 cohort_messages，
+ * 以 (sender, submissionId) 冪等；只有新建才發通知
+ * @param programId - 方案 id
+ * @param cohortId - 場次 id
+ * @param actorId - 帶領人
+ * @param userId - 參與者
+ * @param input - 留言內容
+ * @returns created=true 為新建（201），false 為重放（200）
+ */
+const sendMessage = async (programId: number, cohortId: number, actorId: number, userId: number, input: SendCohortMessageInput): Promise<SendOutcome> => {
   const cohort = await assertCoach(programId, cohortId, actorId);
+  if (isCohortArchived(cohort)) throw new ConflictError('本期已封存，內容目前為唯讀');
   await assertParticipant(cohortId, userId);
-  if (input.practiceId) {
-    const practice = await prisma.practices.findFirst({ where: { id: input.practiceId, cohort_id: cohortId, user_id: userId, deleted_at: null }, select: { id: true } });
-    if (!practice) throw new NotFoundError('找不到此參與者的實踐');
+  const practice = await assertPractice(cohortId, userId, input.practiceId);
+  const checkinId = input.checkinId ?? null;
+  if (checkinId !== null) {
+    const checkin = await prisma.practice_checkins.findFirst({ where: { id: checkinId, practice_id: input.practiceId, user_id: userId }, select: { id: true } });
+    // 不降級成實踐留言：指定的打卡不屬於此實踐就整筆拒絕
+    if (!checkin) throw new NotFoundError('找不到此實踐的打卡');
   }
-  if (input.templateId) {
-    const template = await prisma.cohort_message_templates.findFirst({ where: { id: input.templateId, organization_id: cohort.program.organization_id, deleted_at: null }, select: { id: true } });
-    if (!template) throw new NotFoundError('找不到此訊息範本');
-  }
-  const created = await prisma.$transaction(async tx => {
-    const row = await tx.cohort_messages.create({
-      data: { cohort_id: cohortId, sender_user_id: actorId, recipient_user_id: userId, practice_id: input.practiceId ?? null, template_id: input.templateId ?? null, category: input.category, body: input.body },
-      select: messageSelect
+  const body = input.body.trim();
+  // PostgreSQL UUID equality is case-insensitive; receipt text and lock keys must agree.
+  const submissionId = input.submissionId.toLowerCase();
+
+  const attempt = (): Promise<SendOutcome> => prisma.$transaction(async tx => {
+    // Serialize one logical submission even if deletion removes its message/unique key.
+    // Hash collisions only serialize unrelated submissions; actor and UUID still scope the receipt.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${actorId}::int, hashtext(${submissionId}))`;
+    const existing = await tx.cohort_messages.findFirst({
+      where: { sender_user_id: actorId, submission_id: submissionId },
+      select: {
+        id: true, cohort_id: true, recipient_user_id: true, practice_id: true, checkin_id: true, comment_id: true, sender_user_id: true, body: true, sent_at: true,
+        sender: { select: { nickname: true } },
+        comment: { select: { id: true, user_id: true, target_id: true, target_type: true, visibility: true, parent_id: true, content: true, created_at: true, author_role: true, users: { select: { nickname: true } } } }
+      }
     });
-    // 選了實踐就同時留在該實踐的留言串（daodao#344），學員在實踐頁就看得到；
-    // 與打卡鼓勵（cohort-encouragement）一樣是私密留言：只有實踐擁有者（學員）與帶領人可見
-    if (input.practiceId) {
-      await tx.comments.create({
-        data: { target_type: 'practice', target_id: input.practiceId, user_id: actorId, content: input.body, visibility: 'private', parent_id: null }
-      });
+    if (existing) {
+      const same = existing.cohort_id === cohortId && existing.recipient_user_id === userId && existing.practice_id === input.practiceId
+        && existing.checkin_id === checkinId && existing.body.trim() === body;
+      if (!same) throw new ConflictError('此 submissionId 已用於不同內容的留言');
+      const item = existing.comment
+        ? toCommentFeedItem(existing.comment, input.practiceId, existing.id, true)
+        : toMessageFeedItem(existing, input.practiceId, true);
+      return { created: false, item };
     }
+    // Audit rows survive comment/message CASCADE deletion. Never recreate a deleted submission.
+    const receipts = await tx.$queryRaw<Array<{ id: bigint }>>`
+      SELECT id FROM audit_logs
+      WHERE admin_id = ${actorId} AND action_type = ${LIGHTHOUSE_AUDIT_ACTIONS.COHORT_MESSAGE_SENT}
+        AND new_value->>'submissionId' = ${submissionId}
+      LIMIT 1
+    `;
+    if (receipts?.length) throw new ConflictError('此留言已送出後刪除，請重新撰寫留言');
+    const comment = await tx.comments.create({
+      data: checkinId !== null
+        ? { target_type: 'checkin', target_id: checkinId, user_id: actorId, content: body, visibility: 'private', parent_id: null, author_role: COMMENT_AUTHOR_ROLES.COACH }
+        : { target_type: 'practice', target_id: input.practiceId, user_id: actorId, content: body, visibility: 'private', parent_id: null, author_role: COMMENT_AUTHOR_ROLES.COACH },
+      select: { id: true, user_id: true, target_id: true, target_type: true, visibility: true, parent_id: true, content: true, created_at: true, author_role: true, users: { select: { nickname: true } } }
+    });
+    const message = await tx.cohort_messages.create({
+      data: {
+        cohort_id: cohortId, sender_user_id: actorId, recipient_user_id: userId, practice_id: input.practiceId,
+        checkin_id: checkinId, comment_id: comment.id, submission_id: submissionId, category: null, template_id: null, body
+      },
+      select: { id: true }
+    });
     await tx.$executeRaw`
       INSERT INTO audit_logs (admin_id, action_type, target_resource, target_id, new_value)
       VALUES (${actorId}, ${LIGHTHOUSE_AUDIT_ACTIONS.COHORT_MESSAGE_SENT}, 'cohort', ${String(cohortId)},
-              ${JSON.stringify({ messageId: row.id, recipientUserId: userId, category: input.category, practiceId: input.practiceId ?? null })}::jsonb)
+              ${JSON.stringify({ submissionId: submissionId, messageId: message.id, commentId: comment.id, recipientUserId: userId, practiceId: input.practiceId, checkinId })}::jsonb)
     `;
-    return row;
+    return { created: true, item: toCommentFeedItem(comment, input.practiceId, message.id, true) };
   });
-  await notificationEventService.createEvent({
-    type: NOTIFICATION_TYPES.COHORT_MESSAGE,
-    actorId,
-    recipientId: userId,
-    entityType: 'cohort',
-    entityId: cohortId,
-    payload: { message: `帶領人在「${cohort.display_name}」給你留了一則${input.category === 'celebrate' ? '慶祝' : '鼓勵'}訊息。`, messageId: created.id, category: input.category, preview: input.body.slice(0, 80) },
-    priority: 'P1'
-  });
-  return mapMessage(created);
+
+  let outcome: SendOutcome;
+  try {
+    outcome = await attempt();
+  } catch (error) {
+    // 併發的同一 submissionId 撞 unique：交易已回滾，重讀走重放路徑
+    if (!isUniqueViolation(error)) throw error;
+    outcome = await attempt();
+  }
+
+  if (outcome.created) {
+    await notificationEventService.createEvent({
+      type: NOTIFICATION_TYPES.COHORT_MESSAGE,
+      actorId,
+      recipientId: userId,
+      entityType: 'cohort',
+      entityId: cohortId,
+      payload: {
+        message: `帶領人在「${cohort.display_name}」給你留言`,
+        messageId: outcome.item.messageId,
+        commentId: outcome.item.commentId,
+        preview: body.slice(0, 80),
+        practice_title: practice.practice_templates?.title ?? practice.title,
+        ...(practice.external_id && { entity_external_id: practice.external_id }),
+        ...(checkinId !== null && { checkinId })
+      },
+      priority: 'P1'
+    });
+  }
+  return outcome;
 };
 
-const templateSelect = { id: true, organization_id: true, created_by: true, category: true, title: true, body: true, created_at: true, updated_at: true } as const;
-const mapTemplate = (row: { id: number; organization_id: number; created_by: number | null; category: string; title: string; body: string; created_at: Date; updated_at: Date | null }) => ({
-  id: row.id, organizationId: row.organization_id, createdBy: row.created_by, category: asCategory(row.category), title: row.title, body: row.body, createdAt: row.created_at, updatedAt: row.updated_at
-});
-const listTemplates = async (organizationId: number, actorId: number, category?: CohortMessageCategory) => {
-  await assertOrganization(organizationId, actorId);
-  const rows = await prisma.cohort_message_templates.findMany({ where: { organization_id: organizationId, deleted_at: null, ...(category && { category }) }, orderBy: [{ category: 'asc' }, { created_at: 'asc' }], select: templateSelect });
-  return rows.map(mapTemplate);
-};
-const createTemplate = async (organizationId: number, actorId: number, input: CreateCohortMessageTemplateInput) => {
-  await assertOrganization(organizationId, actorId);
-  return mapTemplate(await prisma.cohort_message_templates.create({ data: { organization_id: organizationId, created_by: actorId, category: input.category, title: input.title, body: input.body }, select: templateSelect }));
-};
-/** 刪除範本＝軟刪；已送出訊息的 template_id 仍可回溯 */
-const deleteTemplate = async (organizationId: number, actorId: number, templateId: number): Promise<void> => {
-  await assertOrganization(organizationId, actorId);
-  const existing = await prisma.cohort_message_templates.findFirst({ where: { id: templateId, organization_id: organizationId, deleted_at: null }, select: { id: true } });
-  if (!existing) throw new NotFoundError('找不到此訊息範本');
-  await prisma.cohort_message_templates.update({ where: { id: templateId }, data: { deleted_at: new Date(), updated_at: new Date() } });
-};
-export const cohortMessageService = { listCheckins, listMessages, sendMessage, listTemplates, createTemplate, deleteTemplate };
+export const cohortMessageService = { listCheckins, listMessages, sendMessage };

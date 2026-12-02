@@ -20563,10 +20563,6 @@ export interface paths {
                                 programName: string;
                                 /** @description 已加入的參與者人數（不含帶領人） */
                                 joinedCount: number;
-                                /** @description 需要鼓勵的參與者×實踐數（>3天未打卡） */
-                                encourageCount: number;
-                                /** @description 值得慶祝的時刻數 */
-                                celebrateCount: number;
                             }[];
                             /**
                              * Format: date-time
@@ -23118,7 +23114,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description 需要鼓勵與值得慶祝 */
+                /** @description 參與者 × 實踐的焦點列：久未打卡或近期進展 */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -23132,46 +23128,66 @@ export interface paths {
                             success: true;
                             /** @description The main response data */
                             data: {
-                                needsEncouragement: {
+                                /**
+                                 * Format: date-time
+                                 * @description 評估時間
+                                 */
+                                evaluatedAt: string;
+                                /**
+                                 * @description 判斷實踐期間所用的組織時區
+                                 * @example Asia/Taipei
+                                 */
+                                timezone: string;
+                                items: {
                                     userId: number;
                                     nickname: string | null;
                                     avatar: string | null;
-                                    /** @description 該參與者在本場次的實踐；點擊可開打卡紀錄抽屜 */
+                                    /** @description 該參與者在本場次的實踐 */
                                     practiceId: number;
                                     practiceTitle: string;
-                                    /** @description 帶領人已對此參與者送出的訊息數；0 顯示「尚未送出」 */
-                                    messageCount: number;
-                                    /** Format: date-time */
+                                    /** @description 實踐模板 id；自訂實踐為 null */
+                                    templateId: number | null;
+                                    /**
+                                     * @description no_recent_checkin＝最後打卡距今超過 72 小時；recent_progress＝有近期進展事件
+                                     * @enum {string}
+                                     */
+                                    reason: "no_recent_checkin" | "recent_progress";
+                                    /**
+                                     * Format: date-time
+                                     * @description 最後一筆打卡的建立時間
+                                     */
                                     lastCheckinAt: string;
                                     /**
                                      * Format: date-time
-                                     * @description 最後打卡日（checkin_date）
+                                     * @description 最後一筆打卡的打卡日（checkin_date）
                                      */
                                     lastCheckinDate: string;
-                                    lastCheckinPreview: string | null;
-                                    /** @description 距離上次打卡的天數，純事實不帶警示 */
-                                    interruptedDays: number;
-                                }[];
-                                celebrations: {
-                                    userId: number;
-                                    nickname: string | null;
-                                    avatar: string | null;
-                                    /** @description 該參與者在本場次的實踐；點擊可開打卡紀錄抽屜 */
-                                    practiceId: number;
-                                    practiceTitle: string;
-                                    /** @description 帶領人已對此參與者送出的訊息數；0 顯示「尚未送出」 */
-                                    messageCount: number;
-                                    /** @enum {string} */
-                                    moment: "first_checkin" | "return_after_break" | "month_milestone";
-                                    /** @description 值得慶祝的時刻文案 */
-                                    momentDescription: string;
-                                    /** Format: date-time */
-                                    occurredAt: string;
-                                    /**
-                                     * Format: date-time
-                                     * @description 首次打卡日
-                                     */
-                                    firstCheckinAt: string;
+                                    /** @description 評估時間距最後打卡的整小時數（無條件捨去） */
+                                    hoursSinceLastCheckin: number;
+                                    /** @description recent_progress 的事件；no_recent_checkin 時為空陣列 */
+                                    events: {
+                                        /**
+                                         * @description 近期進展事件：首次打卡、間隔 72 小時以上後再打卡、首次打卡滿 720 小時且 24 小時內有打卡
+                                         * @enum {string}
+                                         */
+                                        kind: "first_checkin" | "return_after_break" | "month_milestone";
+                                        /** @description 觸發事件的打卡 id */
+                                        checkinId: number;
+                                        /**
+                                         * Format: date-time
+                                         * @description 觸發事件的打卡時間（created_at）
+                                         */
+                                        occurredAt: string;
+                                        /**
+                                         * Format: date-time
+                                         * @description 該實踐首次打卡時間
+                                         */
+                                        firstCheckinAt: string;
+                                    }[];
+                                    /** @description 預設留言目標打卡：最新事件，同時戳取 id 較大者；no_recent_checkin 為 null */
+                                    defaultCheckinId: number | null;
+                                    /** @description 該參與者 × 該實踐全部可見留言數（與整合紀錄抽屜同一口徑） */
+                                    commentCount: number;
                                 }[];
                             };
                             /**
@@ -23248,10 +23264,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 打卡紀錄抽屜：某參與者某實踐的所有打卡 */
+        /** 打卡紀錄：某參與者某實踐的打卡（新到舊、分頁） */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description 每頁筆數（1～50） */
+                    limit?: number;
+                    /** @description 上一頁回傳的 nextCursor（不透明字串） */
+                    cursor?: string;
+                };
                 header?: never;
                 path: {
                     programId: number;
@@ -23302,12 +23323,14 @@ export interface paths {
                                     id: number;
                                     /** Format: date-time */
                                     checkinDate: string;
-                                    mood: string | null;
-                                    note: string | null;
-                                    imageUrls: string[];
                                     /** Format: date-time */
                                     createdAt: string | null;
+                                    note: string | null;
+                                    mood: string | null;
+                                    imageUrls: string[];
                                 }[];
+                                /** @description 下一頁游標；沒有更多時為 null */
+                                nextCursor: string | null;
                             };
                             /**
                              * Format: date-time
@@ -23364,6 +23387,7 @@ export interface paths {
                         };
                     };
                 };
+                400: components["responses"]["BadRequestError"];
                 401: components["responses"]["UnauthorizedError"];
                 403: components["responses"]["ForbiddenError"];
                 404: components["responses"]["NotFoundError"];
@@ -23384,10 +23408,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 訊息紀錄：帶領人與某參與者的往來 */
+        /** 整合留言紀錄：某參與者某實踐全部可見留言 */
         get: {
             parameters: {
-                query?: never;
+                query: {
+                    /** @description 只取此實踐的整合留言紀錄（必填，不同實踐互不混入） */
+                    practiceId: number;
+                };
                 header?: never;
                 path: {
                     programId: number;
@@ -23399,7 +23426,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description 訊息紀錄 */
+                /** @description 整合留言紀錄 */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -23418,25 +23445,41 @@ export interface paths {
                                     nickname: string | null;
                                     avatar: string | null;
                                 };
+                                practiceId: number;
                                 total: number;
                                 items: {
-                                    id: number;
-                                    cohortId: number;
-                                    recipientUserId: number | null;
-                                    senderUserId: number | null;
-                                    senderNickname: string | null;
-                                    practiceId: number | null;
-                                    practiceTitle: string | null;
-                                    templateId: number | null;
                                     /**
-                                     * @description encourage 鼓勵、celebrate 慶祝
-                                     * @example encourage
+                                     * @description 整合紀錄識別：'c:<commentId>' 或 'm:<messageId>'
+                                     * @example c:123
+                                     */
+                                    id: string;
+                                    commentId: number | null;
+                                    messageId: number | null;
+                                    /**
+                                     * @description 入口來源：實踐留言、打卡留言或由燈塔送出（與作者身分無關）
                                      * @enum {string}
                                      */
-                                    category: "encourage" | "celebrate";
+                                    source: "practice" | "checkin" | "lighthouse";
+                                    practiceId: number;
+                                    /** @description 打卡留言的目標打卡；實踐留言為 null */
+                                    checkinId: number | null;
+                                    /** @description 回覆的父留言 commentId */
+                                    parentId: number | null;
                                     body: string;
-                                    /** Format: date-time */
-                                    sentAt: string;
+                                    senderUserId: number | null;
+                                    senderNickname: string | null;
+                                    /**
+                                     * Format: date-time
+                                     * @description 送出時間；缺資料時為 null（不捏造）
+                                     */
+                                    sentAt: string | null;
+                                    /**
+                                     * @description 留言當時作者身分；舊資料未記錄為 unknown
+                                     * @enum {string}
+                                     */
+                                    authorRole: "coach" | "participant" | "unknown";
+                                    /** @description 目標打卡已刪除時為 false（仍保留 checkinId） */
+                                    targetAvailable: boolean;
                                 }[];
                             };
                             /**
@@ -23500,7 +23543,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** 送出鼓勵／慶祝訊息給參與者 */
+        /** 帶領人留言給參與者的實踐或其中一筆打卡 */
         post: {
             parameters: {
                 query?: never;
@@ -23517,145 +23560,31 @@ export interface paths {
                 content: {
                     "application/json": {
                         /**
-                         * @description encourage 鼓勵、celebrate 慶祝
-                         * @example encourage
-                         * @enum {string}
+                         * @description 留言目標實踐（該參與者在本場次的實踐）
+                         * @example 31
                          */
-                        category: "encourage" | "celebrate";
+                        practiceId: number;
                         /**
-                         * @description 訊息內容
+                         * @description 指定留言在此打卡；不帶則留言在實踐。打卡不屬於該實踐時回 404，不會降級成實踐留言
+                         * @example 9
+                         */
+                        checkinId?: number;
+                        /**
+                         * @description 留言內容（去除首尾空白後 1～5000 字）
                          * @example 看到你這週又回來打卡了，真好。
                          */
                         body: string;
-                        /** @description 訊息來源列對應的實踐；可不帶 */
-                        practiceId?: number | null;
-                        /** @description 若由範本帶入，記錄範本 id */
-                        templateId?: number | null;
+                        /**
+                         * Format: uuid
+                         * @description 前端每次邏輯提交產生的 UUID；同一 submissionId 重送同內容回同一結果（200），內容不同回 409
+                         * @example 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b
+                         */
+                        submissionId: string;
                     };
                 };
             };
             responses: {
-                /** @description 訊息已送出 */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description Indicates successful API response
-                             * @enum {boolean}
-                             */
-                            success: true;
-                            /** @description The main response data */
-                            data: {
-                                id: number;
-                                cohortId: number;
-                                recipientUserId: number | null;
-                                senderUserId: number | null;
-                                senderNickname: string | null;
-                                practiceId: number | null;
-                                practiceTitle: string | null;
-                                templateId: number | null;
-                                /**
-                                 * @description encourage 鼓勵、celebrate 慶祝
-                                 * @example encourage
-                                 * @enum {string}
-                                 */
-                                category: "encourage" | "celebrate";
-                                body: string;
-                                /** Format: date-time */
-                                sentAt: string;
-                            };
-                            /**
-                             * Format: date-time
-                             * @description ISO 8601 timestamp of the response
-                             */
-                            timestamp: string;
-                            /**
-                             * @description Optional metadata about the response
-                             * @example {
-                             *       "searchQuery": "JavaScript教程",
-                             *       "searchTime": 45,
-                             *       "cacheHit": false,
-                             *       "processingTime": 123.5,
-                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
-                             *     }
-                             * @example {
-                             *       "categoryCounts": {
-                             *         "前端開發": 25,
-                             *         "後端開發": 18,
-                             *         "資料科學": 12
-                             *       },
-                             *       "filters": {
-                             *         "difficulty": "intermediate",
-                             *         "language": "zh-TW"
-                             *       }
-                             *     }
-                             */
-                            meta?: {
-                                /** @description Search query used for filtering results */
-                                searchQuery?: string;
-                                /** @description Time taken to execute the search query in milliseconds */
-                                searchTime?: number;
-                                /** @description Applied filters for the request */
-                                filters?: {
-                                    [key: string]: unknown;
-                                };
-                                /** @description Count of items per category */
-                                categoryCounts?: {
-                                    [key: string]: number;
-                                };
-                                /** @description Aggregated statistical data */
-                                aggregateData?: {
-                                    [key: string]: unknown;
-                                };
-                                /** @description Unique identifier for request tracking */
-                                requestId?: string;
-                                /** @description Whether the response was served from cache */
-                                cacheHit?: boolean;
-                                /** @description Total processing time in milliseconds */
-                                processingTime?: number;
-                            } & {
-                                [key: string]: unknown;
-                            };
-                        };
-                    };
-                };
-                401: components["responses"]["UnauthorizedError"];
-                403: components["responses"]["ForbiddenError"];
-                404: components["responses"]["NotFoundError"];
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lighthouse/organizations/{organizationId}/message-templates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 取得組織的訊息範本 */
-        get: {
-            parameters: {
-                query?: {
-                    /** @description encourage 鼓勵、celebrate 慶祝 */
-                    category?: "encourage" | "celebrate";
-                };
-                header?: never;
-                path: {
-                    organizationId: number;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description 範本列表 */
+                /** @description 同 submissionId 重送，回傳既有結果（不重發通知） */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -23669,22 +23598,39 @@ export interface paths {
                             success: true;
                             /** @description The main response data */
                             data: {
-                                id: number;
-                                organizationId: number;
-                                createdBy: number | null;
                                 /**
-                                 * @description encourage 鼓勵、celebrate 慶祝
-                                 * @example encourage
+                                 * @description 整合紀錄識別：'c:<commentId>' 或 'm:<messageId>'
+                                 * @example c:123
+                                 */
+                                id: string;
+                                commentId: number | null;
+                                messageId: number | null;
+                                /**
+                                 * @description 入口來源：實踐留言、打卡留言或由燈塔送出（與作者身分無關）
                                  * @enum {string}
                                  */
-                                category: "encourage" | "celebrate";
-                                title: string;
+                                source: "practice" | "checkin" | "lighthouse";
+                                practiceId: number;
+                                /** @description 打卡留言的目標打卡；實踐留言為 null */
+                                checkinId: number | null;
+                                /** @description 回覆的父留言 commentId */
+                                parentId: number | null;
                                 body: string;
-                                /** Format: date-time */
-                                createdAt: string;
-                                /** Format: date-time */
-                                updatedAt: string | null;
-                            }[];
+                                senderUserId: number | null;
+                                senderNickname: string | null;
+                                /**
+                                 * Format: date-time
+                                 * @description 送出時間；缺資料時為 null（不捏造）
+                                 */
+                                sentAt: string | null;
+                                /**
+                                 * @description 留言當時作者身分；舊資料未記錄為 unknown
+                                 * @enum {string}
+                                 */
+                                authorRole: "coach" | "participant" | "unknown";
+                                /** @description 目標打卡已刪除時為 false（仍保留 checkinId） */
+                                targetAvailable: boolean;
+                            };
                             /**
                              * Format: date-time
                              * @description ISO 8601 timestamp of the response
@@ -23740,45 +23686,7 @@ export interface paths {
                         };
                     };
                 };
-                401: components["responses"]["UnauthorizedError"];
-                403: components["responses"]["ForbiddenError"];
-            };
-        };
-        put?: never;
-        /** 存成訊息範本 */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    organizationId: number;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        /**
-                         * @description encourage 鼓勵、celebrate 慶祝
-                         * @example encourage
-                         * @enum {string}
-                         */
-                        category: "encourage" | "celebrate";
-                        /**
-                         * @description 範本名稱（下拉選單顯示）
-                         * @example 節奏很穩
-                         */
-                        title: string;
-                        /**
-                         * @description 範本內容
-                         * @example 看到你連續打卡一週了，節奏抓得很穩，繼續加油！
-                         */
-                        body: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description 範本已建立 */
+                /** @description 留言已建立 */
                 201: {
                     headers: {
                         [name: string]: unknown;
@@ -23792,21 +23700,38 @@ export interface paths {
                             success: true;
                             /** @description The main response data */
                             data: {
-                                id: number;
-                                organizationId: number;
-                                createdBy: number | null;
                                 /**
-                                 * @description encourage 鼓勵、celebrate 慶祝
-                                 * @example encourage
+                                 * @description 整合紀錄識別：'c:<commentId>' 或 'm:<messageId>'
+                                 * @example c:123
+                                 */
+                                id: string;
+                                commentId: number | null;
+                                messageId: number | null;
+                                /**
+                                 * @description 入口來源：實踐留言、打卡留言或由燈塔送出（與作者身分無關）
                                  * @enum {string}
                                  */
-                                category: "encourage" | "celebrate";
-                                title: string;
+                                source: "practice" | "checkin" | "lighthouse";
+                                practiceId: number;
+                                /** @description 打卡留言的目標打卡；實踐留言為 null */
+                                checkinId: number | null;
+                                /** @description 回覆的父留言 commentId */
+                                parentId: number | null;
                                 body: string;
-                                /** Format: date-time */
-                                createdAt: string;
-                                /** Format: date-time */
-                                updatedAt: string | null;
+                                senderUserId: number | null;
+                                senderNickname: string | null;
+                                /**
+                                 * Format: date-time
+                                 * @description 送出時間；缺資料時為 null（不捏造）
+                                 */
+                                sentAt: string | null;
+                                /**
+                                 * @description 留言當時作者身分；舊資料未記錄為 unknown
+                                 * @enum {string}
+                                 */
+                                authorRole: "coach" | "participant" | "unknown";
+                                /** @description 目標打卡已刪除時為 false（仍保留 checkinId） */
+                                targetAvailable: boolean;
                             };
                             /**
                              * Format: date-time
@@ -23865,49 +23790,11 @@ export interface paths {
                 };
                 401: components["responses"]["UnauthorizedError"];
                 403: components["responses"]["ForbiddenError"];
+                404: components["responses"]["NotFoundError"];
+                409: components["responses"]["ConflictError"];
             };
         };
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lighthouse/organizations/{organizationId}/message-templates/{templateId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** 刪除訊息範本（軟刪） */
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    organizationId: number;
-                    templateId: number;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description 範本已刪除 */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                401: components["responses"]["UnauthorizedError"];
-                403: components["responses"]["ForbiddenError"];
-                404: components["responses"]["NotFoundError"];
-            };
-        };
         options?: never;
         head?: never;
         patch?: never;
@@ -48265,6 +48152,12 @@ export interface components {
              * @example null
              */
             parent_id: number | null;
+            /**
+             * @description 留言當時作者身分：coach 帶領人、participant 一般、unknown 舊資料未記錄（不以現今身分推定）
+             * @example participant
+             * @enum {string}
+             */
+            authorRole: "coach" | "participant" | "unknown";
             user: components["schemas"]["CommentUser"] & unknown;
         };
         /** @description 留言資料（包含回覆） */
