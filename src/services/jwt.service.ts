@@ -4,6 +4,7 @@
  */
 
 import * as jwt from 'jsonwebtoken';
+import { isPurposeScopedToken } from './email-verification-token.service';
 
 interface JwtPayload {
   id: number;
@@ -67,6 +68,10 @@ export const verifyToken = (token: string): JwtVerifyResult => {
   try {
     const secret = getJwtSecret();
     const decoded = jwt.verify(token, secret) as JwtPayload;
+    // 帶用途標記的 token（例如驗證信 token）不是登入 token
+    if (isPurposeScopedToken(decoded)) {
+      return { error: "Token is invalid" };
+    }
     return decoded;
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {

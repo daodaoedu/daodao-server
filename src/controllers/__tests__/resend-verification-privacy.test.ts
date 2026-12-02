@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import request from 'supertest';
 import { globalErrorHandler } from '../../middleware/error.middleware';
 import { jwtService } from '../../services/jwt.service';
+import * as verificationTokens from '../../services/email-verification-token.service';
 
 const mockFindFirst = jest.fn();
 const mockSendVerificationEmail = jest.fn();
@@ -104,14 +105,14 @@ describe('POST /auth/resend-verification privacy', () => {
     ['verified', { ...user, verified: true }]
   ])('does not issue a token or send mail for %s email', async (_state, found) => {
     mockFindFirst.mockResolvedValue(found);
-    const generate = jest.spyOn(jwtService, 'generateToken');
+    const generate = jest.spyOn(verificationTokens, 'generateEmailVerificationToken');
     await request(app).post(path).send({ email }).expect(200);
     expect(generate).not.toHaveBeenCalled();
     expect(mockSendVerificationEmail).not.toHaveBeenCalled();
   });
 
   it('sends exactly one verifiable token to the normalized unverified recipient', async () => {
-    const generate = jest.spyOn(jwtService, 'generateToken');
+    const generate = jest.spyOn(verificationTokens, 'generateEmailVerificationToken');
     await request(app).post(path).send({ email: email.toUpperCase() }).expect(200);
     expect(mockFindFirst).toHaveBeenCalledTimes(1);
     expect(mockFindFirst).toHaveBeenCalledWith({
@@ -127,14 +128,17 @@ describe('POST /auth/resend-verification privacy', () => {
     expect(url.origin).toBe('https://api.example.invalid');
     expect(url.pathname).toBe('/api/v1/auth/verify-email');
     expect([...url.searchParams.keys()]).toEqual(['token']);
-    expect(jwtService.verifyToken(url.searchParams.get('token') || '')).toEqual(expect.objectContaining({
-      id: 953301, _id: user.external_id, isTemp: false
-    }));
+    const token = url.searchParams.get('token') || '';
+    expect(verificationTokens.verifyEmailVerificationToken(token)).toEqual({
+      ok: true, userId: 953301, externalId: user.external_id
+    });
+    // 驗證信 token 不是登入 token
+    expect(jwtService.verifyToken(token)).toEqual({ error: 'Token is invalid' });
   });
 
   it.each([{}, { email: '' }, { email: null }, { email: 12 }, { email: 'not-an-email' }, { email: ' 測試@example.invalid ' }])(
     'rejects malformed input without lookup, signing, or mail: %j', async body => {
-      const generate = jest.spyOn(jwtService, 'generateToken');
+      const generate = jest.spyOn(verificationTokens, 'generateEmailVerificationToken');
       const response = await request(app).post(path).send(body).expect(400);
       expect(response.body.success).toBe(false);
       expect(response.body.error).toEqual(expect.objectContaining({
@@ -148,7 +152,7 @@ describe('POST /auth/resend-verification privacy', () => {
 
   it('retains the existing router limiter before lookup or sending', async () => {
     mockRateLimited = true;
-    const generate = jest.spyOn(jwtService, 'generateToken');
+    const generate = jest.spyOn(verificationTokens, 'generateEmailVerificationToken');
     await request(app).post(path).send({ email }).expect(429);
     expect(mockFindFirst).not.toHaveBeenCalled();
     expect(generate).not.toHaveBeenCalled();
@@ -170,7 +174,7 @@ describe('POST /auth/resend-verification privacy', () => {
   });
 
   it('preserves signing failure without sending an invalid verification link', async () => {
-    jest.spyOn(jwtService, 'generateToken').mockImplementation((): never => { throw new Error('synthetic signing failure'); });
+    jest.spyOn(verificationTokens, 'generateEmailVerificationToken').mockImplementation((): never => { throw new Error('synthetic signing failure'); });
     const response = await request(app).post(path).send({ email }).expect(500);
     expect(response.body.success).toBe(false);
     expect(mockSendVerificationEmail).not.toHaveBeenCalled();
