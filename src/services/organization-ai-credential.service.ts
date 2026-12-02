@@ -1,11 +1,14 @@
 import { getLighthouseAiCredentialEncryptionConfig } from '../config/envelope-encryption.config';
 import { AI_PROVIDER_PROBE_TIMEOUT_MS, AI_PROVIDER_PROBES, type AiCredentialProvider, type AiCredentialStatus } from '../constants/ai-provider';
 import { LIGHTHOUSE_AUDIT_ACTIONS } from '../constants/audit-action';
-import { ConflictError, ForbiddenError } from '../middleware/error.middleware';
+import type { EnvelopeEncryptionConfig } from '../config/envelope-encryption.config';
+import { ConflictError, ForbiddenError, ServiceUnavailableError } from '../middleware/error.middleware';
+import { lighthouseAiCredentialAad } from '../utils/lighthouse-ai-credential-aad';
 import { writeLighthouseAudit } from '../utils/lighthouse-audit';
 import type { OrganizationAiCredentialResponse, OrganizationAiCredentialTestResult, SetOrganizationAiCredentialInput } from '../validators/organization-ai-credential.validators';
 import { decryptEnvelope, encryptEnvelope } from './envelope-encryption.service';
 import { prisma } from './database/prisma.service';
+import { loggerService } from './logging/logger.service';
 
 /**
  * 組織自帶 AI API key（FRD FR-ORG-03、FR-OUT-02/08）。
@@ -23,7 +26,23 @@ type Row = { organization_id: number; provider: string; status: string; key_last
 const asProvider = (value: string): AiCredentialProvider => (value in AI_PROVIDER_PROBES ? (value as AiCredentialProvider) : 'openai');
 const asStatus = (value: string): AiCredentialStatus => (['unset', 'set', 'verified', 'invalid', 'disabled'].includes(value) ? (value as AiCredentialStatus) : 'unset');
 
-const aad = (organizationId: number): string => `lighthouse-ai-credential:v1:${organizationId}`;
+const aad = lighthouseAiCredentialAad;
+
+export const AI_CREDENTIAL_KEYRING_UNAVAILABLE_MESSAGE = 'AI 憑證加密設定未完成，暫時無法使用自帶 AI API key 功能，請聯繫平台管理員';
+export const AI_CREDENTIAL_UNREADABLE_MESSAGE = '已儲存的 AI API key 無法讀取，請重新輸入 API key';
+
+/**
+ * 取得 Lighthouse AI 憑證 keyring（lazy）。缺設定或設定無效只影響 AI 憑證操作：
+ * 回 503，日誌只記 env／版本名稱層級的原因（loadEnvelopeEncryptionConfig 的訊息不含 key 值）。
+ */
+const keyring = (): EnvelopeEncryptionConfig => {
+  try {
+    return getLighthouseAiCredentialEncryptionConfig();
+  } catch (error) {
+    loggerService.warn('lighthouse-ai-credential: keyring unavailable', { reason: error instanceof Error ? error.message : 'unknown' });
+    throw new ServiceUnavailableError(AI_CREDENTIAL_KEYRING_UNAVAILABLE_MESSAGE);
+  }
+};
 
 const empty = (organizationId: number): OrganizationAiCredentialResponse => ({ organizationId, provider: 'openai', status: 'unset', keyLast4: null, lastTestedAt: null, lastTestError: null, updatedAt: null, updatedBy: null });
 
@@ -47,7 +66,7 @@ const get = async (organizationId: number, userId: number): Promise<Organization
 /** 存 key：覆寫舊 key、狀態回到 set（未測）、清掉上一筆測試結果（TP-ORG-04「輸入修改後上一筆連線狀態應被清除」） */
 const set = async (organizationId: number, userId: number, input: SetOrganizationAiCredentialInput): Promise<OrganizationAiCredentialResponse> => {
   await assertOrganization(organizationId, userId);
-  const envelope = encryptEnvelope(input.apiKey, aad(organizationId), getLighthouseAiCredentialEncryptionConfig());
+  const envelope = encryptEnvelope(input.apiKey, aad(organizationId), keyring());
   const now = new Date();
   const data = {
     provider: input.provider, api_key_ciphertext: envelope.ciphertext, encryption_iv: envelope.iv, encryption_auth_tag: envelope.authTag, encryption_version: envelope.version,
@@ -90,11 +109,19 @@ const resolveApiKey = async (organizationId: number): Promise<{ provider: AiCred
     select: { provider: true, status: true, api_key_ciphertext: true, encryption_iv: true, encryption_auth_tag: true, encryption_version: true }
   });
   if (!row || row.status === 'unset' || row.status === 'disabled' || !row.api_key_ciphertext) return null;
-  const apiKey = decryptEnvelope(
-    { ciphertext: row.api_key_ciphertext, iv: row.encryption_iv, authTag: row.encryption_auth_tag, version: row.encryption_version },
-    aad(organizationId),
-    getLighthouseAiCredentialEncryptionConfig()
-  );
+  const config = keyring();
+  let apiKey: string;
+  try {
+    apiKey = decryptEnvelope(
+      { ciphertext: row.api_key_ciphertext, iv: row.encryption_iv, authTag: row.encryption_auth_tag, version: row.encryption_version },
+      aad(organizationId),
+      config
+    );
+  } catch {
+    // 密文不是目前 keyring 加密（例如尚未遷移）或資料不完整；不回傳 crypto 原始錯誤
+    loggerService.warn('lighthouse-ai-credential: stored credential cannot be decrypted with the configured keyring', { organizationId, encryptionVersion: row.encryption_version });
+    throw new ConflictError(AI_CREDENTIAL_UNREADABLE_MESSAGE);
+  }
   return { provider: asProvider(row.provider), apiKey };
 };
 

@@ -9,7 +9,7 @@ jest.mock('@/services/ai-backend.client', () => {
 const resolveApiKey = jest.fn();
 jest.mock('@/services/organization-ai-credential.service', () => ({ organizationAiCredentialService: { resolveApiKey: (...args: unknown[]): unknown => resolveApiKey(...args) } }));
 import { cohortOutcomeService } from '@/services/cohort-outcome.service';
-import { ConflictError, NotFoundError, TooManyRequestsError } from '@/middleware/error.middleware';
+import { ConflictError, NotFoundError, ServiceUnavailableError, TooManyRequestsError } from '@/middleware/error.middleware';
 
 const now = new Date('2026-09-11T12:00:00.000Z');
 const cohort = { id: 8, display_name: '夏季團', start_date: new Date('2026-07-01T00:00:00.000Z'), end_date: new Date('2026-08-31T00:00:00.000Z'), program: { name: '自主學習', organization_id: 1, organization: { status: 'active', timezone: 'Asia/Taipei', organization_members: [{ id: 1 }] } } };
@@ -112,6 +112,14 @@ describe('cohortOutcomeService', () => {
     allow();
     prismaMock.$queryRaw.mockResolvedValue([{ used: 5n }] as never);
     await expect(cohortOutcomeService.generateSummary(2, 8, 42, { mode: 'platform' }, 'jwt', now)).rejects.toBeInstanceOf(TooManyRequestsError);
+    expect(aiPost).not.toHaveBeenCalled();
+  });
+
+  it('fails own-key summaries with the credential 503 and sends nothing to ai-backend when the AI keyring is unavailable', async () => {
+    allow();
+    prismaMock.organization_ai_credentials.findUnique.mockResolvedValue({ status: 'verified' } as never);
+    resolveApiKey.mockRejectedValue(new ServiceUnavailableError('AI 憑證加密設定未完成'));
+    await expect(cohortOutcomeService.generateSummary(2, 8, 42, { mode: 'own' }, 'jwt', now)).rejects.toEqual(expect.objectContaining({ statusCode: 503, message: 'AI 憑證加密設定未完成' }));
     expect(aiPost).not.toHaveBeenCalled();
   });
 

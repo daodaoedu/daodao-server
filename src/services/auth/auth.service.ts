@@ -199,6 +199,10 @@ export const findOrCreateTempUserFromApple = async (profile: {
     });
 
     if (existingByEmail) {
+      // 另一個相同 Apple 身分的登入可能已在兩次查詢之間完成建立。
+      if (existingByEmail.apple_id === appleId) {
+        return createSuccessResponse(existingByEmail);
+      }
       // 如果 email 已存在但沒有 Apple ID，更新 Apple ID
       if (!existingByEmail.apple_id) {
         tempUser = await prisma.temp_users.update({
@@ -210,14 +214,32 @@ export const findOrCreateTempUserFromApple = async (profile: {
       }
     } else {
       // 創建新的臨時用戶
-      tempUser = await prisma.temp_users.create({
-        data: {
-          apple_id: appleId,
-          email,
-          name,
-          photo_url: photoUrl
+      try {
+        tempUser = await prisma.temp_users.create({
+          data: {
+            apple_id: appleId,
+            email,
+            name,
+            photo_url: photoUrl
+          }
+        });
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+          throw error;
         }
-      });
+        const target = error.meta?.target;
+        if (!Array.isArray(target) || target.length !== 1 || !['apple_id', 'email'].includes(target[0])) {
+          throw error;
+        }
+
+        // 唯一鍵競爭只能依穩定的 Apple 身分重讀，不能依 email 登入其他帳號。
+        tempUser = await prisma.temp_users.findFirst({ where: { apple_id: appleId } });
+        if (!tempUser) {
+          const emailCollision = await prisma.temp_users.findFirst({ where: { email } });
+          if (emailCollision) throw new ConflictError('此電子郵件已被使用');
+          throw error;
+        }
+      }
     }
   }
 

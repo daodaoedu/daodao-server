@@ -40,6 +40,7 @@ import { isCustomScheme, buildRedirectUrl } from '../utils/redirect-validation';
 import { oauthNonceService } from '../services/auth/oauth-nonce.service';
 import { authCodeService } from '../services/auth/auth-code.service';
 import { extractDeviceInfo } from '../utils/device-info.utils';
+import { isAdminRoleName } from '../constants/roles';
 
 /**
  * 嘗試自動認領匿名測驗結果（從 quiz_claim cookie）。
@@ -221,8 +222,9 @@ export const googleCallback = asyncHandler(async (req: Request, res: Response) =
   } else if (oauthState.source === 'admin') {
     // Admin UI 登入：檢查是否有 admin 角色
     const adminFrontendUrl = process.env.ADMIN_FRONTEND_URL || 'http://localhost:3002';
+    // roles.name 實際值是 Admin／SuperAdmin，與 PermissionService 共用同一個判斷
     const hasAdminRole = Array.isArray(payload.roles) && payload.roles.some(
-      (role: string) => role === 'super_admin' || role === 'admin'
+      (role: string) => isAdminRoleName(role)
     );
 
     if (!hasAdminRole) {
