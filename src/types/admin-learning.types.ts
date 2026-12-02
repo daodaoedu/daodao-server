@@ -155,6 +155,21 @@ export interface Certificate {
   status: 'valid' | 'revoked';
 }
 
+/** 公開證書驗證結果：只含驗證真偽所需欄位，不揭露內部 id */
+export interface CertificateVerification {
+  valid: boolean;
+  certificate: {
+    /** 範本名稱 */
+    templateName: string;
+    /** 持證者暱稱 */
+    holderName: string;
+    /** 發行時間 */
+    issuedAt: string;
+    /** 狀態 */
+    status: 'valid' | 'revoked';
+  } | null;
+}
+
 /** 證書範本 */
 export interface CertificateTemplate {
   /** 範本 ID */
