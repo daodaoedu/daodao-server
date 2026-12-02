@@ -45,10 +45,11 @@ export const templateIdParamSchema = z.object({
 });
 
 /**
- * 證書 ID 參數 schema
+ * 公開證書驗證碼參數 schema
+ * 只接受發證時產生的不可猜驗證碼，連號整數 id 不能拿來查詢
  */
-export const certificateIdParamSchema = z.object({
-  id: z.coerce.number().int().positive(),
+export const certificateVerifyCodeParamSchema = z.object({
+  code: z.string().regex(/^[a-f0-9]{32,64}$/i, 'Invalid verify code'),
 });
 
 /**
