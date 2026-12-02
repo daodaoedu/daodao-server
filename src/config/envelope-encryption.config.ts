@@ -26,18 +26,17 @@ export interface EnvelopeKeyringSource {
   label: string;
   keysEnv: string;
   activeVersionEnv: string;
-  /** 主要 env 未設定時退回的 env（讓既有部署不用先加設定就能啟動） */
-  fallbackKeysEnv?: string;
-  fallbackActiveVersionEnv?: string;
 }
 
+/**
+ * 讀取並驗證 keyring（lazy，結果依 keysEnv 快取）；錯誤訊息只含 env 名稱與版本名，不含 key 值。
+ */
 export function loadEnvelopeEncryptionConfig(source: EnvelopeKeyringSource): EnvelopeEncryptionConfig {
   const cached = cache.get(source.keysEnv);
   if (cached) return cached;
 
-  const usingFallback = !process.env[source.keysEnv] && source.fallbackKeysEnv && process.env[source.fallbackKeysEnv];
-  const serializedKeys = usingFallback ? process.env[source.fallbackKeysEnv as string] : process.env[source.keysEnv];
-  const activeVersion = (usingFallback ? process.env[source.fallbackActiveVersionEnv ?? ''] : process.env[source.activeVersionEnv]) || 'v1';
+  const serializedKeys = process.env[source.keysEnv];
+  const activeVersion = process.env[source.activeVersionEnv] || 'v1';
   if (!serializedKeys) {
     throw new Error(`${source.keysEnv} is required`);
   }
@@ -62,17 +61,25 @@ export function loadEnvelopeEncryptionConfig(source: EnvelopeKeyringSource): Env
 
 /**
  * 組織自帶 AI API key 的 keyring（migration 089 organization_ai_credentials）。
- * 未設定 LIGHTHOUSE_AI_CREDENTIAL_* 時退回 FUTURE_LETTER_*，AAD 不同所以密文不互通；
- * 正式環境建議另配一組 key，見 .env.example。
+ * 必須獨立設定 LIGHTHOUSE_AI_CREDENTIAL_*，不退回 FUTURE_LETTER_*（daodao#576 FR-024）；
+ * 舊資料遷移見 scripts/migrate-lighthouse-ai-credential-keyring.ts。
  */
 export const LIGHTHOUSE_AI_CREDENTIAL_KEYRING: EnvelopeKeyringSource = {
   label: 'Lighthouse AI credential',
   keysEnv: 'LIGHTHOUSE_AI_CREDENTIAL_ENCRYPTION_KEYS',
-  activeVersionEnv: 'LIGHTHOUSE_AI_CREDENTIAL_ACTIVE_KEY_VERSION',
-  fallbackKeysEnv: 'FUTURE_LETTER_ENCRYPTION_KEYS',
-  fallbackActiveVersionEnv: 'FUTURE_LETTER_ACTIVE_KEY_VERSION'
+  activeVersionEnv: 'LIGHTHOUSE_AI_CREDENTIAL_ACTIVE_KEY_VERSION'
 };
 
+/**
+ * 遷移來源：歷史上 Lighthouse AI 憑證曾退回使用的 Future Letter keyring。只給遷移腳本使用。
+ */
+export const FUTURE_LETTER_KEYRING: EnvelopeKeyringSource = {
+  label: 'Future Letter',
+  keysEnv: 'FUTURE_LETTER_ENCRYPTION_KEYS',
+  activeVersionEnv: 'FUTURE_LETTER_ACTIVE_KEY_VERSION'
+};
+
+/** 取得 Lighthouse AI 憑證 keyring；缺設定或設定無效時丟出不含 key 值的 Error */
 export function getLighthouseAiCredentialEncryptionConfig(): EnvelopeEncryptionConfig {
   return loadEnvelopeEncryptionConfig(LIGHTHOUSE_AI_CREDENTIAL_KEYRING);
 }
