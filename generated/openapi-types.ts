@@ -22441,8 +22441,8 @@ export interface paths {
                     to?: string;
                     /** @description 類型篩選：checkin（打卡）| comment（留言與回應）| rhythm（節奏變化）；不帶＝全部 */
                     type?: "checkin" | "comment" | "rhythm";
-                    /** @description 只看這個實踐（與儀表板一樣以實踐名稱分組） */
-                    practiceTitle?: string;
+                    /** @description 只看這個模板分組（取代舊 practiceTitle；與儀表板同一套分組）：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>` */
+                    practiceGroup?: string;
                     /** @description 關鍵字：比對成員、實踐、摘要、meta 與類型（不比對詳細內容） */
                     q?: string;
                     /** @description 只看有文字內容的動態（打卡有筆記、留言／回應） */
@@ -22485,13 +22485,27 @@ export interface paths {
                                 filters: {
                                     /** @enum {string|null} */
                                     type: "checkin" | "comment" | "rhythm" | null;
-                                    practiceTitle: string | null;
+                                    /** @description 目前套用的模板分組（取代舊 practiceTitle） */
+                                    practiceGroup: string | null;
                                     q: string | null;
                                     hasText: boolean;
                                 };
-                                /** @description 實踐篩選選項（本場次實踐名稱） */
+                                /** @description 模板分組篩選選項（與儀表板相同：以 templateId 分組，無模板以 practiceId；取代舊的 {title}） */
                                 practices: {
+                                    /** @description 分組鍵，傳回 practiceGroup 參數使用 */
+                                    key: string;
+                                    /** @description 模板 id；無模板實踐為 null */
+                                    templateId: number | null;
+                                    /** @description 無模板實踐的 practiceId；模板分組為 null */
+                                    practiceId: number | null;
+                                    /** @description 顯示名稱（模板標題，無模板時為實踐標題）；可能同名，不可當唯一鍵 */
                                     title: string;
+                                    /** @description 組內實踐最早開始日（同名選項以期間辨識） */
+                                    startDate: string | null;
+                                    /** @description 組內實踐最晚結束日 */
+                                    endDate: string | null;
+                                    /** @description 組內學員實踐數 */
+                                    practiceCount: number;
                                 }[];
                                 /** @description 四張統計卡，與 items 套用同一組篩選 */
                                 stats: {
@@ -22747,11 +22761,11 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description 只看這個實踐（以實踐名稱分組）；不帶＝全部實踐 */
-                    practiceTitle?: string;
-                    /** @description 打卡日期範圍起（含），預設場次開始日 */
+                    /** @description 只看這個模板分組（取代舊的 practiceTitle；daodao#576 FR-027）。值取自回應 practices[].key：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`；同名不同模板是不同組。不帶＝全部實踐 */
+                    practiceGroup?: string;
+                    /** @description 手動篩選起日（含）。會與每個實踐自己的起訖取交集（不以場次起訖裁切）；不帶＝實踐預設區間的起日 */
                     from?: string;
-                    /** @description 打卡日期範圍迄（含），預設今天或場次結束日 */
+                    /** @description 手動篩選迄日（含）。不帶＝實踐預設區間的迄日（已開始實踐為 min(今天, 結束日)） */
                     to?: string;
                 };
                 header?: never;
@@ -22779,36 +22793,53 @@ export interface paths {
                             data: {
                                 /** Format: date-time */
                                 computedAt: string;
+                                /** @description 實際使用的區間：打卡以「所屬實踐起訖 ∩ 本區間」計入；留言以實際送出日（組織時區）落在本區間計入。保證 from ≤ to */
                                 range: {
                                     from: string;
                                     to: string;
+                                    /** @description true＝沒有手動日期，使用實踐預設區間（FR-016） */
+                                    isDefault: boolean;
+                                    /** @description true＝範圍內的實踐都尚未開始，from～to 為預定期間，畫面顯示「尚未開始」 */
+                                    notStarted: boolean;
+                                    /** @description 判斷「今天」與留言送出日所用的組織時區（預設 Asia/Taipei） */
+                                    timezone: string;
                                 };
-                                /** @description 目前套用的實踐篩選；null＝全部實踐 */
-                                practiceTitle: string | null;
-                                /** @description 實踐篩選 chip 列（FR-DB-01） */
+                                /** @description 目前套用的模板分組；null＝全部實踐（取代舊的 practiceTitle） */
+                                practiceGroup: string | null;
+                                /** @description 模板分組篩選選項（以 templateId 分組，無模板以 practiceId；取代舊的 {title,startDate,endDate}） */
                                 practices: {
+                                    /** @description 分組鍵，傳回 practiceGroup 參數使用 */
+                                    key: string;
+                                    /** @description 模板 id；無模板實踐為 null */
+                                    templateId: number | null;
+                                    /** @description 無模板實踐的 practiceId；模板分組為 null */
+                                    practiceId: number | null;
+                                    /** @description 顯示名稱（模板標題，無模板時為實踐標題）；可能同名，不可當唯一鍵 */
                                     title: string;
-                                    /** Format: date-time */
+                                    /** @description 組內實踐最早開始日（同名選項以期間辨識） */
                                     startDate: string | null;
-                                    /** Format: date-time */
+                                    /** @description 組內實踐最晚結束日 */
                                     endDate: string | null;
+                                    /** @description 組內學員實踐數 */
+                                    practiceCount: number;
                                 }[];
                                 kpi: {
                                     /** @description 已加入 */
                                     enrolled: number;
-                                    /** @description 已開始：至少一則打卡的參與者數 */
+                                    /** @description 已開始：在所屬實踐期間內至少一則打卡的參與者數（不受日期篩選影響） */
                                     activated: number;
-                                    /** @description 持續行動中（本週） */
+                                    /** @description 持續行動中（本週，實踐期間內的打卡） */
                                     activeThisWeek: number;
                                 };
-                                /** @description 範圍內打卡總數 */
+                                /** @description 區間內打卡總數（逐筆依所屬實踐起訖 ∩ 區間） */
                                 checkins: number;
-                                /** @description 實踐總覽表（FR-DB-03），不受 practiceTitle 影響 */
+                                /** @description 實踐總覽表（每個模板分組一列，不受 practiceGroup 影響；日期改為 YYYY-MM-DD 字串） */
                                 practiceOverview: {
+                                    key: string;
+                                    templateId: number | null;
+                                    practiceId: number | null;
                                     title: string;
-                                    /** Format: date-time */
                                     startDate: string | null;
-                                    /** Format: date-time */
                                     endDate: string | null;
                                     startedCount: number;
                                     checkinCount: number;
@@ -22817,7 +22848,7 @@ export interface paths {
                                     /** @description 平均打卡字數 */
                                     avgCheckinLength: number;
                                 }[];
-                                /** @description 每日打卡數（FR-DB-04），key 為 YYYY-MM-DD */
+                                /** @description 每日打卡數，key 為 checkin_date（YYYY-MM-DD） */
                                 heatmap: {
                                     [key: string]: number;
                                 };
@@ -22831,7 +22862,7 @@ export interface paths {
                                     count: number;
                                 }[];
                                 trend: {
-                                    /** @description 近 14 天逐日打卡數 */
+                                    /** @description 組織時區今天往前 14 天逐日打卡數（實踐期間內） */
                                     days: {
                                         date: string;
                                         count: number;
@@ -22840,9 +22871,13 @@ export interface paths {
                                     lastWeek: number;
                                     delta: number;
                                 };
-                                /** @description 24 小時制打卡時段（Asia/Taipei） */
+                                /** @description 24 小時制打卡時段（組織時區） */
                                 hourHistogram: {
                                     [key: string]: number;
+                                };
+                                dataIssues: {
+                                    /** @description 缺開始／結束日或起訖顛倒的實踐 id；屬資料錯誤，不計入任何依期間的統計（不套用場次日期） */
+                                    practicesWithoutValidPeriod: number[];
                                 };
                             };
                             /**
@@ -22923,16 +22958,16 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description 只看這個實踐（以實踐名稱分組）；不帶＝全部實踐 */
-                    practiceTitle?: string;
-                    /** @description 打卡日期範圍起（含），預設場次開始日 */
+                    /** @description 只看這個模板分組（取代舊的 practiceTitle；daodao#576 FR-027）。值取自回應 practices[].key：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`；同名不同模板是不同組。不帶＝全部實踐 */
+                    practiceGroup?: string;
+                    /** @description 手動篩選起日（含）。會與每個實踐自己的起訖取交集（不以場次起訖裁切）；不帶＝實踐預設區間的起日 */
                     from?: string;
-                    /** @description 打卡日期範圍迄（含），預設今天或場次結束日 */
+                    /** @description 手動篩選迄日（含）。不帶＝實踐預設區間的迄日（已開始實踐為 min(今天, 結束日)） */
                     to?: string;
                     /** @description 姓名或 email 模糊搜尋 */
                     search?: string;
-                    /** @description 排序欄位 */
-                    sort?: "nickname" | "startDate" | "checkinCount" | "commentCount" | "viewCount" | "reactionCount";
+                    /** @description 排序欄位。firstCheckinDate 取代舊的 startDate（語意為首次打卡日，不是實踐開始日）；receivedCommentCount 取代舊的 commentCount；null 一律排最後 */
+                    sort?: "nickname" | "firstCheckinDate" | "checkinCount" | "receivedCommentCount" | "publishedCommentCount" | "viewCount" | "reactionCount";
                     order?: "asc" | "desc";
                 };
                 header?: never;
@@ -22958,22 +22993,37 @@ export interface paths {
                             success: true;
                             /** @description The main response data */
                             data: {
+                                /** @description 實際使用的區間：打卡以「所屬實踐起訖 ∩ 本區間」計入；留言以實際送出日（組織時區）落在本區間計入。保證 from ≤ to */
                                 range: {
                                     from: string;
                                     to: string;
+                                    /** @description true＝沒有手動日期，使用實踐預設區間（FR-016） */
+                                    isDefault: boolean;
+                                    /** @description true＝範圍內的實踐都尚未開始，from～to 為預定期間，畫面顯示「尚未開始」 */
+                                    notStarted: boolean;
+                                    /** @description 判斷「今天」與留言送出日所用的組織時區（預設 Asia/Taipei） */
+                                    timezone: string;
                                 };
                                 total: number;
                                 items: {
                                     userId: number;
                                     nickname: string | null;
+                                    /** @description 場次名單 email（後端不串加入日期文字） */
                                     email: string | null;
                                     practiceId: number;
+                                    /** @description 此實踐所屬模板分組鍵 */
+                                    practiceGroup: string;
                                     practiceTitle: string;
-                                    /** Format: date-time */
-                                    startDate: string | null;
+                                    /** @description 首次打卡日（取代舊 startDate）：該實踐完整歷史第一筆打卡的 checkin_date，不受日期篩選影響；未打卡為 null */
+                                    firstCheckinDate: string | null;
+                                    /** @description 區間內打卡數（所屬實踐起訖 ∩ 區間） */
                                     checkinCount: number;
-                                    commentCount: number;
+                                    /** @description 收到留言（取代舊 commentCount）：此實踐下帶領人可見的實踐留言＋打卡留言＋回覆，含所有作者；依留言送出日套區間，送出時間未知者不計 */
+                                    receivedCommentCount: number;
+                                    /** @description 發表留言（以人計，同一人各列相同）：在本場次其他成員的實踐或打卡下發表的可見留言與回覆，不含自己實踐下的；依送出日套區間 */
+                                    publishedCommentCount: number;
                                     viewCount: number;
+                                    /** @description 區間內打卡收到的迴響數 */
                                     reactionCount: number;
                                 }[];
                             };
@@ -23911,7 +23961,9 @@ export interface paths {
                                 overview: {
                                     participants: number;
                                     activatedPractices: number;
+                                    /** @description 各實踐期間內的打卡總數（不以場次起訖裁切） */
                                     checkins: number;
+                                    /** @description 場次留言總數：帶領人可見的實踐留言＋打卡留言＋回覆，按留言本體去重（不是收到＋發表相加） */
                                     comments: number;
                                 };
                                 ai: {
@@ -23986,15 +24038,26 @@ export interface paths {
                                     }[];
                                 };
                                 practiceOutcomes: {
+                                    /** @description 模板分組鍵：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`（與儀表板 practiceGroup 相同） */
+                                    key: string;
+                                    templateId: number | null;
+                                    /** @description 無模板實踐的 id；模板分組為 null */
+                                    practiceId: number | null;
+                                    /** @description 顯示名稱；同名不同模板是不同列，不可當唯一鍵 */
                                     title: string;
+                                    /** @description 組內實踐最早開始日（辨識同名用） */
+                                    startDate: string | null;
+                                    /** @description 組內實踐最晚結束日 */
+                                    endDate: string | null;
                                     /** @description 有這個實踐的參與者數（含草稿） */
                                     participants: number;
                                     /** @description 已啟動（status ≠ draft） */
                                     started: number;
                                     /** @description status = completed */
                                     completed: number;
+                                    /** @description 組內各實踐期間內的打卡數（不以場次起訖裁切） */
                                     checkins: number;
-                                    /** @description 留言與回應 */
+                                    /** @description 組內實踐收到的可見留言與回覆（實踐留言＋打卡留言，完整歷史） */
                                     comments: number;
                                 }[];
                                 participantProgress: {
@@ -24002,18 +24065,25 @@ export interface paths {
                                     nickname: string | null;
                                     avatar: string | null;
                                     practiceId: number;
+                                    /** @description 模板分組鍵：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`（與儀表板 practiceGroup 相同） */
+                                    practiceGroup: string;
                                     practiceTitle: string;
                                     practiceStatus: string;
-                                    /** @description 已完成的打卡次數 */
-                                    completedCount: number;
-                                    /** @description 目標打卡次數：ceil(天數 / 7 × 每週最少次數)；無設定時 0 */
-                                    targetCount: number;
-                                    /** @description 完成率（practices.progress_percentage，可超過 100） */
+                                    /**
+                                     * @description 實踐進度：與實踐詳情頁同一來源（practices.progress_percentage，NULL 時 20），不四捨五入、可超過 100（上限 999）；顯示端 Math.round、圖形封頂 100%。不是 checkinCount ÷ minimumTargetCount（daodao#576 FR-019，取代舊的整數值）
+                                     * @example 66.67
+                                     */
                                     progressPercentage: number;
+                                    /** @description 已打卡次數：該實踐全部打卡筆數（與詳情頁 checkInCount 同計次，同日多筆各算一次） */
                                     checkinCount: number;
-                                    /** @description 這位參與者打卡收到的留言與回應數 */
-                                    responseCount: number;
-                                    /** @description 這位參與者在本場次其他成員打卡下發佈的留言數（以人計，同一人各實踐列相同） */
+                                    /**
+                                     * @description 最低目標次數：沿用共用最低目標算法 ceil(天數 / 7 × 每週最低頻率)，至少 1（取代舊 targetCount；舊 completedCount 移除）
+                                     * @example 16
+                                     */
+                                    minimumTargetCount: number;
+                                    /** @description 收到留言（取代舊 responseCount）：此實踐下帶領人可見的實踐留言＋打卡留言＋回覆，含所有作者，完整歷史 */
+                                    receivedCommentCount: number;
+                                    /** @description 發表留言（以人計，同一人各實踐列相同）：在本場次其他成員的實踐或打卡下發表的可見留言與回覆，不含自己實踐下的 */
                                     publishedCommentCount: number;
                                     /**
                                      * Format: date-time
@@ -24499,7 +24569,11 @@ export interface paths {
                                 learners: {
                                     nickname: string | null;
                                     practices: {
+                                        /** @description 模板分組鍵（與儀表板／成果相同）：`template:<templateId>` 或 `practice:<practiceId>` */
+                                        practiceGroup: string;
+                                        /** @description 顯示名稱：模板標題優先（原為實踐自己的標題） */
                                         title: string;
+                                        /** @description 所屬實踐期間內最近 10 則打卡筆記 */
                                         checkinSummary: string[];
                                         reflectionExcerpt: string | null;
                                     }[];

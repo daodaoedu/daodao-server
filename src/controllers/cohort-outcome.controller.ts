@@ -16,7 +16,9 @@ const userToken = (req: Request): string | null => {
 };
 
 const get = asyncHandler(async (req: Request, res: Response) => {
-  res.json(createSuccessResponse(cohortOutcomeResponseSchema.parse(await cohortOutcomeService.get(...ids(req), actor(req)))));
+  // 留言可見性沿用留言 API 的 viewer（id＋roles[0]）
+  const viewer = { id: actor(req), role: req.user?.roles?.[0] || '' };
+  res.json(createSuccessResponse(cohortOutcomeResponseSchema.parse(await cohortOutcomeService.get(...ids(req), viewer))));
 });
 const generateSummary = asyncHandler(async (req: Request, res: Response) => {
   res.status(201).json(createSuccessResponse(outcomeSummaryVersionSchema.parse(await cohortOutcomeService.generateSummary(...ids(req), actor(req), req.body as GenerateOutcomeSummaryInput, userToken(req)))));
