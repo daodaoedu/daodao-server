@@ -38,6 +38,13 @@ describe('user-provided link fields only accept http(s)', () => {
       expect(schema.safeParse(value).success).toBe(true);
     });
   });
+
+  const clearableLinkFields = linkFields.filter(([name]) => !name.endsWith('.url'));
+
+  it.each(clearableLinkFields)('%s can still be cleared', (_name, schema) => {
+    expect(schema.safeParse(null).success).toBe(true);
+    expect(schema.safeParse(undefined).success).toBe(true);
+  });
 });
 
 describe('resource videoUrl only accepts allowed video hosts', () => {
