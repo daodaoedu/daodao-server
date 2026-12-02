@@ -324,6 +324,8 @@ describe('User Service', () => {
 
     it('puts a verification-only token in the email link, not the returned login token', async () => {
       process.env.JWT_SECRET = process.env.JWT_SECRET || 'unit-test-secret';
+      const originalBackendUrl = process.env.BACKEND_URL;
+      process.env.BACKEND_URL = 'https://api.example.invalid';
       const tempUser = createTestTempUser();
       const newUser = createTestUserWithRelations({
         contacts: { email: tempUser.email }
@@ -336,6 +338,8 @@ describe('User Service', () => {
       prismaMock.users.findUnique.mockResolvedValue(newUser);
 
       const result = await userService.createUser({ ...validUserData, isSendEmail: true }, '1');
+      if (originalBackendUrl === undefined) delete process.env.BACKEND_URL;
+      else process.env.BACKEND_URL = originalBackendUrl;
 
       const link = mockEmailService.sendVerificationEmail.mock.calls[0][1] as string;
       const emailedToken = new URL(link).searchParams.get('token') as string;
