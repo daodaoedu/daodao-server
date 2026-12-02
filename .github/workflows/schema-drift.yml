@@ -155,7 +155,7 @@ jobs:
       contents: read
     uses: daodaoedu/daodao/.github/workflows/journeys-reusable.yml@317c88c3fe3eea4163f018d9954bd39c17662b5d
     with:
-      infra_ref: 82da8c3e8f99f0c08453776af6c20f37e8f89e8b
+      infra_ref: c74321f69118f0b822c2b22e9c9c16825ec123f4
       caller_repository: daodao-server
       caller_sha: ${{ github.sha }}
       mode: local

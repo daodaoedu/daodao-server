@@ -61,9 +61,12 @@ model comments {
   created_at     DateTime?  @default(now()) @db.Timestamp(6)
   updated_at     DateTime?  @default(now()) @db.Timestamp(6)
   target_type    String     @default("post") @db.VarChar(20)
+  /// 留言當時作者身分：coach | participant；NULL＝舊資料未記錄（不得以現今角色推定）
+  author_role    String?    @db.VarChar(16)
   comments       comments?  @relation("commentsTocomments", fields: [parent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   other_comments comments[] @relation("commentsTocomments")
   users          users      @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  cohort_messages cohort_messages[]
 
   @@index([target_type, target_id], map: "idx_comments_target")
   @@index([user_id], map: "idx_comments_user")
@@ -395,6 +398,7 @@ model practice_checkins {
   updated_at   DateTime? @db.Timestamptz(6)
   practices    practices @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   users        users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  cohort_messages cohort_messages[]
 
   @@index([checkin_date], map: "idx_practice_checkins_date")
   @@index([practice_id], map: "idx_practice_checkins_practice_id")
@@ -2087,9 +2091,18 @@ model cohort_messages {
   recipient_user_id Int?
   practice_id       Int?
   template_id       Int?
-  category          String                    @db.VarChar(20)
+  /// 舊版鼓勵／慶祝分類；daodao#576 起新訊息為 NULL
+  category          String?                   @db.VarChar(20)
   body              String
   sent_at           DateTime                  @default(now()) @db.Timestamptz(6)
+  /// 指定打卡留言時的打卡；NULL＝對實踐留言或舊資料
+  checkin_id        Int?
+  /// 同交易建立的 comments 列（partial unique：comment_id IS NOT NULL）；NULL＝舊資料無可證實的對應留言
+  comment_id        Int?
+  /// 前端每次邏輯提交的識別（partial unique：sender_user_id + submission_id）
+  submission_id     String?                   @db.Uuid
+  checkin           practice_checkins?        @relation(fields: [checkin_id], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_cohort_messages_checkin")
+  comment           comments?                 @relation(fields: [comment_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_cohort_messages_comment")
   cohort            cohorts                   @relation(fields: [cohort_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_cohort_messages_cohort")
   practice          practices?                @relation(fields: [practice_id], references: [id], onUpdate: NoAction, map: "fk_cohort_messages_practice")
   recipient         users?                    @relation("CohortMessageRecipient", fields: [recipient_user_id], references: [id], onUpdate: NoAction, map: "fk_cohort_messages_recipient")

@@ -384,6 +384,10 @@ const baseCommentSchema = z.object({
     description: "父留言 ID",
     example: null
   }),
+  authorRole: z.enum(['coach', 'participant', 'unknown']).openapi({
+    description: "留言當時作者身分：coach 帶領人、participant 一般、unknown 舊資料未記錄（不以現今身分推定）",
+    example: 'participant'
+  }),
   user: commentUserSchema.openapi({
     description: "用戶資訊"
   })

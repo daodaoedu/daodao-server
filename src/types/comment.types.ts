@@ -66,6 +66,8 @@ export interface CommentResponse {
   createdAt: Date;
   updatedAt: Date;
   parent_id: number | null;
+  /** 留言當時作者身分（daodao#576）；舊資料為 unknown */
+  authorRole: 'coach' | 'participant' | 'unknown';
   user: CommentUser;
   replies: CommentResponse[];
 }
@@ -246,6 +248,7 @@ export interface DatabaseComment {
   content: string;
   visibility: string | null;
   parent_id: number | null;
+  author_role?: string | null;
   created_at: Date | null;
   updated_at: Date | null;
   users: {
