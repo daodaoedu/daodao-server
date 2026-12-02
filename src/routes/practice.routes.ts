@@ -1378,7 +1378,6 @@ router.put('/:id',
   validate(practiceParamsSchema, 'params'),
   validate(updatePracticeSchema, 'body'),
   enforcePracticeCohortContentLifecycle,
-  // TODO: requirePracticeOwnership middleware
   practiceController.updatePractice as RequestHandler);
 
 /**
@@ -1391,7 +1390,6 @@ router.delete('/:id',
   authenticate,
   validate(practiceParamsSchema, 'params'),
   enforcePracticeCohortContentLifecycle,
-  // TODO: requirePracticeOwnership middleware
   practiceController.deletePractice as RequestHandler);
 
 /**
@@ -1406,7 +1404,6 @@ router.post('/:id/checkins',
   validate(practiceParamsSchema, 'params'),
   enforcePracticeCohortContentLifecycle,
   upload.array('images', 3),
-  // TODO: requirePracticeOwnership middleware
   practiceController.createCheckIn as RequestHandler);
 
 /**
