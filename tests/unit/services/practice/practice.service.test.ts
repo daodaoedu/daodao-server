@@ -270,6 +270,72 @@ describe('Practice Service', () => {
     });
   });
 
+  describe('unshared expectation stays private after schema synchronization', () => {
+    const privateExpectation = 'Private unshared expectation must never reach another reader';
+    const practiceWithPrivateExpectation = () => ({
+      id: 1,
+      external_id: 'practice-with-private-expectation',
+      user_id: 1,
+      cohort_id: null,
+      title: 'Public practice',
+      status: 'active',
+      privacy_status: 'public',
+      practice_time_periods: [],
+      progress_percentage: 20,
+      created_at: new Date('2026-12-01T00:00:00.000Z'),
+      deleted_at: null,
+      expected_outcome: privateExpectation,
+      expected_outcome_shared: false,
+      users: {
+        id: 1,
+        external_id: 'practice-owner',
+        nickname: 'Owner',
+        contacts: null,
+        user_positions: []
+      }
+    });
+
+    beforeEach(() => {
+      prismaMock.comments.groupBy.mockResolvedValue([]);
+      prismaMock.entity_tags.findMany.mockResolvedValue([]);
+      prismaMock.practice_checkins.groupBy.mockResolvedValue([]);
+      prismaMock.entity_resources.findMany.mockResolvedValue([]);
+    });
+
+    it.each([
+      { audience: 'anonymous reader', viewerId: undefined },
+      { audience: 'another signed-in reader', viewerId: 2 }
+    ])('omits private expectation fields from the detail response for $audience', async ({ viewerId }) => {
+      prismaMock.practices.findUnique.mockResolvedValue(practiceWithPrivateExpectation() as never);
+
+      const response = JSON.parse(JSON.stringify(await findById(1, viewerId)));
+
+      expect(response.success).toBe(true);
+      expect(response.data).toEqual(expect.objectContaining({ id: 'practice-with-private-expectation', title: 'Public practice' }));
+      expect(response.data).not.toHaveProperty('expected_outcome');
+      expect(response.data).not.toHaveProperty('expected_outcome_shared');
+      expect(response.data).not.toHaveProperty('expectedOutcome');
+      expect(response.data).not.toHaveProperty('expectedOutcomeShared');
+      expect(JSON.stringify(response)).not.toContain(privateExpectation);
+    });
+
+    it('omits private expectation fields from the public practice list', async () => {
+      prismaMock.practices.findMany.mockResolvedValue([practiceWithPrivateExpectation()] as never);
+      prismaMock.practices.count.mockResolvedValue(1);
+
+      const response = JSON.parse(JSON.stringify(await findAll({ page: 1, limit: 20 })));
+
+      expect(response.success).toBe(true);
+      expect(response.data).toHaveLength(1);
+      expect(response.data[0]).toEqual(expect.objectContaining({ id: 'practice-with-private-expectation', title: 'Public practice' }));
+      expect(response.data[0]).not.toHaveProperty('expected_outcome');
+      expect(response.data[0]).not.toHaveProperty('expected_outcome_shared');
+      expect(response.data[0]).not.toHaveProperty('expectedOutcome');
+      expect(response.data[0]).not.toHaveProperty('expectedOutcomeShared');
+      expect(JSON.stringify(response)).not.toContain(privateExpectation);
+    });
+  });
+
   describe('create', () => {
     const mockCreateRequest = {
       title: 'New Practice',
