@@ -5,6 +5,7 @@
 
 import { z } from 'zod';
 import { registry } from '../config/openapi-registry';
+import { HTTP_URL_MESSAGE, isAllowedVideoUrl, isHttpUrl, VIDEO_URL_MESSAGE } from './url.validators';
 import {
   RESOURCE_TYPES,
   COST_TYPES,
@@ -110,6 +111,7 @@ const resourceBaseSchema = z.object({
     .min(1, { message: "資源 URL 為必填" })
     .max(1000, { message: "資源 URL 最多 1000 字符" })
     .url({ message: "URL 格式不正確" })
+    .refine(isHttpUrl, { message: HTTP_URL_MESSAGE })
     .openapi({
       description: "資源連結 URL",
       example: "https://react.dev/",
@@ -121,6 +123,7 @@ const resourceBaseSchema = z.object({
   imageUrl: z.string()
     .max(1000, { message: "圖片 URL 最多 1000 字符" })
     .url({ message: "URL 格式不正確" })
+    .refine(isHttpUrl, { message: HTTP_URL_MESSAGE })
     .nullable()
     .optional()
     .openapi({
@@ -141,6 +144,7 @@ const resourceBaseSchema = z.object({
   videoUrl: z.string()
     .max(1000, { message: "影片 URL 最多 1000 字符" })
     .url({ message: "URL 格式不正確" })
+    .refine(isAllowedVideoUrl, { message: VIDEO_URL_MESSAGE })
     .nullable()
     .optional()
     .openapi({
@@ -250,6 +254,7 @@ export const updateResourceSchema = z.object({
     .min(1, { message: "資源 URL 不能為空" })
     .max(1000, { message: "資源 URL 最多 1000 字符" })
     .url({ message: "URL 格式不正確" })
+    .refine(isHttpUrl, { message: HTTP_URL_MESSAGE })
     .optional()
     .openapi({
       description: "資源連結 URL",
@@ -261,6 +266,7 @@ export const updateResourceSchema = z.object({
   imageUrl: z.string()
     .max(1000, { message: "圖片 URL 最多 1000 字符" })
     .url({ message: "URL 格式不正確" })
+    .refine(isHttpUrl, { message: HTTP_URL_MESSAGE })
     .nullable()
     .optional()
     .openapi({
@@ -280,6 +286,7 @@ export const updateResourceSchema = z.object({
   videoUrl: z.string()
     .max(1000, { message: "影片 URL 最多 1000 字符" })
     .url({ message: "URL 格式不正確" })
+    .refine(isAllowedVideoUrl, { message: VIDEO_URL_MESSAGE })
     .nullable()
     .optional()
     .openapi({

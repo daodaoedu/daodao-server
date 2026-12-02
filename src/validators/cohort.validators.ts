@@ -1,5 +1,6 @@
 import '../config/openapi-registry';
 import { z } from 'zod';
+import { httpUrlSchema } from './url.validators';
 import { COHORT_VISIBILITIES } from '../constants/cohort-visibility';
 import { COHORT_INTERACTION_MODES, COHORT_FEE_TYPES, COHORT_SIGNUP_METHODS } from '../constants/cohort-setup';
 
@@ -76,13 +77,13 @@ export const createCohortSchema = z.object({
   showInviteMessageOnSignup: z.boolean().optional().default(false).openapi({ description: '在報名頁面顯示邀請訊息' }),
   timezone: cohortTimezoneSchema.optional(),
   interactionModes: z.array(interactionModeSchema).min(1).max(3).optional().openapi({ description: '互動方式（至少選一）', example: ['sync'] }),
-  meetingUrl: z.string().url().nullable().optional().openapi({ description: '會議連結' }),
+  meetingUrl: httpUrlSchema().nullable().optional().openapi({ description: '會議連結' }),
   location: z.string().trim().min(1).max(200).nullable().optional().openapi({ description: '活動地點' }),
   sessions: cohortSessionsInputSchema.optional().openapi({ description: '聚會時段（上限 50 筆）' }),
   feeType: feeTypeSchema.optional().default('free'),
   feeAmount: z.number().int().positive().nullable().optional().openapi({ description: '費用金額（NT$）；free 時清為 null' }),
   signupMethod: signupMethodSchema.optional().default('island_form'),
-  externalSignupUrl: z.string().url().nullable().optional().openapi({ description: '外部報名連結' }),
+  externalSignupUrl: httpUrlSchema().nullable().optional().openapi({ description: '外部報名連結' }),
   isPrivate: z.boolean().optional().default(true).openapi({ description: '私密活動' }),
   checkinDefaultPrivate: z.boolean().optional().default(false).openapi({ description: '參與者打卡預設私密' }),
   hostCommentDefaultPrivate: z.boolean().optional().default(false).openapi({ description: '發起人留言預設私密' }),
@@ -117,13 +118,13 @@ export const updateCohortSchema = z.object({
   showInviteMessageOnSignup: z.boolean().optional(),
   timezone: cohortTimezoneSchema.optional(),
   interactionModes: z.array(interactionModeSchema).min(1).max(3).optional(),
-  meetingUrl: z.string().url().nullable().optional(),
+  meetingUrl: httpUrlSchema().nullable().optional(),
   location: z.string().trim().min(1).max(200).nullable().optional(),
   sessions: cohortSessionsInputSchema.optional(),
   feeType: feeTypeSchema.optional(),
   feeAmount: z.number().int().positive().nullable().optional(),
   signupMethod: signupMethodSchema.optional(),
-  externalSignupUrl: z.string().url().nullable().optional(),
+  externalSignupUrl: httpUrlSchema().nullable().optional(),
   isPrivate: z.boolean().optional(),
   checkinDefaultPrivate: z.boolean().optional(),
   hostCommentDefaultPrivate: z.boolean().optional(),

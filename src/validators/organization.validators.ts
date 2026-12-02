@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { httpUrlSchema } from './url.validators';
 
 export const organizationIdParamsSchema = z.object({
   organizationId: z.coerce.number().int().positive().openapi({ example: 1 })
@@ -24,7 +25,7 @@ export const organizationMemberParamsSchema = organizationIdParamsSchema.extend(
 export const createOrganizationSchema = z.object({
   name: z.string().trim().min(1).max(100).openapi({ example: '島島學習社群' }),
   bio: z.string().trim().max(2000).nullable().optional().openapi({ example: '陪伴學習者持續行動' }),
-  externalLink: z.string().url().nullable().optional().openapi({ example: 'https://example.com' }),
+  externalLink: httpUrlSchema().nullable().optional().openapi({ example: 'https://example.com' }),
   ownerUserId: z.number().int().positive().optional().openapi({ example: 42 }),
   ownerEmail: z.string().trim().toLowerCase().email().max(255).optional().openapi({ example: 'owner@example.com' })
 }).refine(value => (value.ownerUserId !== undefined) !== (value.ownerEmail !== undefined), { message: '必須且只能指定 ownerUserId 或 ownerEmail' });
@@ -32,7 +33,7 @@ export const createOrganizationSchema = z.object({
 export const updateOrganizationSchema = z.object({
   name: z.string().trim().min(1).max(100).optional().openapi({ example: '島島學習社群' }),
   bio: z.string().trim().max(2000).nullable().optional().openapi({ example: '陪伴學習者持續行動' }),
-  externalLink: z.string().url().nullable().optional().openapi({ example: 'https://example.com' })
+  externalLink: httpUrlSchema().nullable().optional().openapi({ example: 'https://example.com' })
 }).refine(value => Object.keys(value).length > 0, {
   message: '至少需要提供一個可更新欄位'
 });
@@ -40,7 +41,7 @@ export const updateOrganizationSchema = z.object({
 export const adminUpdateOrganizationSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   bio: z.string().trim().max(2000).nullable().optional(),
-  externalLink: z.string().url().nullable().optional(),
+  externalLink: httpUrlSchema().nullable().optional(),
   status: z.enum(['active', 'suspended']).optional()
 }).refine(value => Object.keys(value).length > 0, { message: '至少需要提供一個可更新欄位' });
 
