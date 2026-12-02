@@ -35,7 +35,7 @@ export interface PracticeCommentFeedItem {
 /** 呼叫端必須已用 assertCoach 驗證 viewer 是該場次組織的有效成員 */
 export interface CoachViewer { id: number }
 
-type FeedDb = Pick<Prisma.TransactionClient, 'practices' | 'practice_checkins' | 'comments' | 'cohort_messages' | 'users' | 'mentor_participants'>;
+type FeedDb = Pick<Prisma.TransactionClient, 'practices' | 'practice_checkins' | 'comments' | 'cohort_messages' | 'users' | 'mentor_participants' | 'practice_checkin_subjects'>;
 
 const commentSelect = {
   id: true, user_id: true, target_id: true, target_type: true, visibility: true, parent_id: true,
@@ -43,7 +43,7 @@ const commentSelect = {
 } as const;
 type FeedComment = Prisma.commentsGetPayload<{ select: typeof commentSelect }>;
 const messageSelect = {
-  id: true, practice_id: true, recipient_user_id: true, sender_user_id: true, checkin_id: true, comment_id: true,
+  id: true, practice_id: true, recipient_user_id: true, sender_user_id: true, checkin_id: true, original_checkin_id: true, comment_id: true,
   body: true, sent_at: true, sender: { select: { nickname: true } }
 } as const;
 type FeedMessage = Prisma.cohort_messagesGetPayload<{ select: typeof messageSelect }>;
@@ -81,13 +81,13 @@ export const toCommentFeedItem = (comment: FeedComment, practiceId: number, link
  * @param targetAvailable - 指定的打卡是否仍存在
  * @returns 整合紀錄項目
  */
-export const toMessageFeedItem = (message: FeedMessage, practiceId: number, targetAvailable: boolean): PracticeCommentFeedItem => ({
+export const toMessageFeedItem = (message: Omit<FeedMessage, 'original_checkin_id'> & { original_checkin_id?: number | null }, practiceId: number, targetAvailable: boolean): PracticeCommentFeedItem => ({
   id: `m:${message.id}`,
   commentId: null,
   messageId: message.id,
   source: 'lighthouse',
   practiceId,
-  checkinId: message.checkin_id,
+  checkinId: message.checkin_id ?? message.original_checkin_id ?? null,
   parentId: null,
   body: message.body,
   senderUserId: message.sender_user_id,
@@ -126,10 +126,13 @@ export const listVisiblePracticeCommentsBatch = async (practiceIds: number[], vi
   if (ids.length === 0) return result;
   const [practices, checkins, rawMessages, viewerUser] = await Promise.all([
     db.practices.findMany({ where: { id: { in: ids } }, select: { id: true, user_id: true } }),
-    db.practice_checkins.findMany({ where: { practice_id: { in: ids } }, select: { id: true, practice_id: true } }),
+    db.practice_checkins.findMany({ where: { practice_id: { in: ids } }, select: { id: true, practice_id: true, user_id: true } }),
     db.cohort_messages.findMany({ where: { practice_id: { in: ids } }, select: messageSelect }),
     db.users.findUnique({ where: { id: viewer.id }, select: { role_id: true } })
   ]);
+  // Read live targets before retained subjects: parallel READ COMMITTED snapshots
+  // could both miss a target deleted atomically between the two reads.
+  const deletedSubjects = await db.practice_checkin_subjects.findMany({ where: { practice_id: { in: ids } } });
   // Match the general comments API using current server-side identity, never a caller role hint.
   const trustedViewer = { id: viewer.id, role: String(viewerUser?.role_id ?? '') };
   const relations = trustedViewer.role === '4'
@@ -138,6 +141,16 @@ export const listVisiblePracticeCommentsBatch = async (practiceIds: number[], vi
   const mentorParticipantIds = new Set((relations ?? []).map(relation => relation.participant_id));
   const ownerOf = new Map(practices.map(p => [p.id, p.user_id]));
   const checkinPractice = new Map(checkins.map(c => [c.id, c.practice_id]));
+  // Historical association is not live availability or an access grant.
+  const subjectPractice = new Map(checkins.map(c => [c.id, c.practice_id]));
+  const subjectOwner = new Map(checkins.map(c => [c.id, c.user_id]));
+  // Retained subjects were read later and authoritatively prove deletion. Never
+  // let an older live snapshot restore availability or stale owner privileges.
+  for (const c of deletedSubjects ?? []) {
+    subjectPractice.set(c.checkin_id, c.practice_id);
+    subjectOwner.set(c.checkin_id, c.subject_owner_user_id);
+    checkinPractice.delete(c.checkin_id);
+  }
   // 只取寄給實踐擁有者的燈塔紀錄
   const messages = rawMessages.filter(m => m.practice_id !== null && ownerOf.get(m.practice_id) === m.recipient_user_id);
   const linkedIds = messages.flatMap(m => (m.comment_id !== null ? [m.comment_id] : []));
@@ -145,7 +158,7 @@ export const listVisiblePracticeCommentsBatch = async (practiceIds: number[], vi
     where: {
       OR: [
         { target_type: 'practice', target_id: { in: ids } },
-        { target_type: 'checkin', target_id: { in: [...checkinPractice.keys()] } },
+        { target_type: 'checkin', target_id: { in: [...subjectPractice.keys()] } },
         // 連結的留言與其回覆另外撈：目標打卡已刪除時，上面兩個條件找不到它們
         { id: { in: linkedIds } },
         { parent_id: { in: linkedIds } }
@@ -162,12 +175,14 @@ export const listVisiblePracticeCommentsBatch = async (practiceIds: number[], vi
     const message = linkedMessage.get(c.id);
     if (message?.practice_id != null) return message.practice_id;
     if (c.target_type === 'practice') return ownerOf.has(c.target_id) ? c.target_id : undefined;
-    if (c.target_type === 'checkin') return checkinPractice.get(c.target_id);
+    if (c.target_type === 'checkin') return subjectPractice.get(c.target_id);
     return undefined;
   };
   /** 頂層留言可見性：燈塔連結的留言沿用燈塔規則（有效組織成員可讀），其餘用一般留言權限 */
+  const targetOwner = (c: FeedComment, practiceId: number): number =>
+    c.target_type === 'checkin' ? subjectOwner.get(c.target_id) ?? -1 : ownerOf.get(practiceId) ?? -1;
   const topLevelVisible = (c: FeedComment, practiceId: number): boolean =>
-    linkedMessage.has(c.id) || canViewCommentSubject(c, trustedViewer, ownerOf.get(practiceId) ?? -1, mentorParticipantIds);
+    linkedMessage.has(c.id) || canViewCommentSubject(c, trustedViewer, targetOwner(c, practiceId), mentorParticipantIds);
   const targetAvailable = (c: FeedComment, practiceId: number): boolean =>
     c.target_type !== 'checkin' || checkinPractice.get(c.target_id) === practiceId;
 
@@ -184,12 +199,13 @@ export const listVisiblePracticeCommentsBatch = async (practiceIds: number[], vi
     if (!parent || parent.parent_id !== null || parent.target_type !== c.target_type || parent.target_id !== c.target_id) continue;
     const practiceId = practiceOfTopLevel(parent);
     if (practiceId === undefined || !topLevelVisible(parent, practiceId)) continue;
-    if (!canViewCommentSubject(c, trustedViewer, ownerOf.get(practiceId) ?? -1, mentorParticipantIds)) continue;
+    if (!canViewCommentSubject(c, trustedViewer, targetOwner(c, practiceId), mentorParticipantIds)) continue;
     push(practiceId, toCommentFeedItem(c, practiceId, null, targetAvailable(c, practiceId)));
   }
   for (const m of messages) {
     if (m.practice_id === null || (m.comment_id !== null && linkedMessage.has(m.comment_id))) continue;
-    const available = m.checkin_id === null || checkinPractice.get(m.checkin_id) === m.practice_id;
+    const checkinId = m.checkin_id ?? m.original_checkin_id;
+    const available = checkinId == null || checkinPractice.get(checkinId) === m.practice_id;
     push(m.practice_id, toMessageFeedItem(m, m.practice_id, available));
   }
   for (const items of result.values()) items.sort(compareFeedItems);
