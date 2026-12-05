@@ -3,6 +3,8 @@ import { registry } from '../config/openapi-registry';
 import { getPublicFlags, getAdminFlags, postAdminFlag, patchAdminFlag } from '../controllers/feature-flags.controller';
 import { authenticateAny, optionalAuth } from '../middleware/auth';
 import { requireAdmin } from '../middleware/permission.middleware';
+import { asyncHandler, UnauthorizedError } from '../middleware/error.middleware';
+import { assertFeatureFlagAdminAccountActive } from '../services/feature-flags.service';
 import { validate } from '../middleware/validation.middleware';
 import { apiSuccessResponseSchema } from '../validators/api-response.validators';
 import { adminFeatureFlagSchema, createFeatureFlagSchema, featureFlagParamsSchema, updateFeatureFlagSchema, publicFeatureFlagsSchema, publicFeatureFlagsQuerySchema } from '../validators/feature-flags.validator';
@@ -17,7 +19,11 @@ publicFeatureFlagsRouter.use((_req, res, next) => {
   next();
 });
 publicFeatureFlagsRouter.get('/', optionalAuth, validate(publicFeatureFlagsQuerySchema, 'query'), getPublicFlags);
-adminFeatureFlagsRouter.use(authenticateAny, requireAdmin);
+adminFeatureFlagsRouter.use(authenticateAny, requireAdmin, asyncHandler(async (req, _res, next) => {
+  if (!req.user) throw new UnauthorizedError();
+  await assertFeatureFlagAdminAccountActive(req.user.id);
+  next();
+}));
 adminFeatureFlagsRouter.get('/', getAdminFlags);
 adminFeatureFlagsRouter.post('/', validate(createFeatureFlagSchema), postAdminFlag);
 adminFeatureFlagsRouter.patch('/:key', validate(featureFlagParamsSchema, 'params'), validate(updateFeatureFlagSchema), patchAdminFlag);

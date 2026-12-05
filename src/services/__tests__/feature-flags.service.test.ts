@@ -1,8 +1,13 @@
-jest.mock('../database/prisma.service', () => ({ prisma: { $queryRaw: jest.fn(), $transaction: jest.fn() } }));
+jest.mock('../database/prisma.service', () => ({ prisma: { $queryRaw: jest.fn(), $transaction: jest.fn(), users: { findUnique: jest.fn() } } }));
 import { prisma } from '../database/prisma.service';
-import { getPublicFeatureFlags, listFeatureFlags } from '../feature-flags.service';
+import { assertFeatureFlagAdminAccountActive, getPublicFeatureFlags, listFeatureFlags } from '../feature-flags.service';
 const query = jest.mocked(prisma.$queryRaw);
 describe('feature registry reads', () => {
+  it('does not authorize when the current account lookup is unavailable', async () => {
+    const failure = new Error('account database unavailable');
+    jest.mocked(prisma.users.findUnique).mockRejectedValueOnce(failure);
+    await expect(assertFeatureFlagAdminAccountActive(7)).rejects.toBe(failure);
+  });
   it('reads arbitrary registered features with administrative metadata', async () => {
     const now = new Date();
     query.mockResolvedValue([{ key: 'newFeature', name: 'New', description: '', stage: 'alpha', organization_ids: [9], updated_at: now }]);

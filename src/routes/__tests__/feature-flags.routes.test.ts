@@ -5,6 +5,7 @@ import request from 'supertest';
 import type { Request, Response, NextFunction } from 'express';
 
 jest.mock('../../services/feature-flags.service', () => ({
+  assertFeatureFlagAdminAccountActive: jest.fn().mockResolvedValue(undefined),
   getPublicFeatureFlags: jest.fn(), listFeatureFlags: jest.fn(), createFeatureFlag: jest.fn(), updateFeatureFlag: jest.fn()
 }));
 jest.mock('../../middleware/auth', () => ({
@@ -17,7 +18,7 @@ jest.mock('../../middleware/auth', () => ({
 }));
 jest.mock('../../services/auth/permission.service', () => ({ permissionService: { isAdmin: jest.fn() } }));
 import { permissionService } from '../../services/auth/permission.service';
-import { createFeatureFlag, getPublicFeatureFlags, listFeatureFlags, updateFeatureFlag } from '../../services/feature-flags.service';
+import { assertFeatureFlagAdminAccountActive, createFeatureFlag, getPublicFeatureFlags, listFeatureFlags, updateFeatureFlag } from '../../services/feature-flags.service';
 import { adminFeatureFlagsRouter, publicFeatureFlagsRouter } from '../feature-flags.routes';
 import { ConflictError, globalErrorHandler, NotFoundError } from '../../middleware/error.middleware';
 const app = express();
@@ -88,6 +89,15 @@ describe('feature registry API access, identity and cache contract', () => {
     jest.mocked(listFeatureFlags).mockResolvedValue([saved]);
     const response = await request(app).get('/api/v1/admin/feature-flags').set('Authorization', 'Bearer admin').expect(200);
     expect(response.body.data).toEqual([saved]); expect(response.headers['cache-control']).toBe('no-store');
+  });
+  it('does not read or write configuration when the current-account check fails', async () => {
+    jest.mocked(permissionService.isAdmin).mockResolvedValue(true);
+    jest.mocked(assertFeatureFlagAdminAccountActive).mockRejectedValueOnce(new Error('database unavailable'));
+    const response = await request(app).patch('/api/v1/admin/feature-flags/homeTimeline').set('Authorization', 'Bearer admin').send(configuration).expect(500);
+    expect(response.body.success).toBe(false);
+    expect(listFeatureFlags).not.toHaveBeenCalled();
+    expect(createFeatureFlag).not.toHaveBeenCalled();
+    expect(updateFeatureFlag).not.toHaveBeenCalled();
   });
   it('registers a feature using authenticated actor, and rejects duplicates', async () => {
     jest.mocked(permissionService.isAdmin).mockResolvedValue(true);

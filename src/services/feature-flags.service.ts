@@ -1,11 +1,17 @@
 import { Prisma } from '../../generated/prisma';
 import { prisma } from './database/prisma.service';
-import { BadRequestError, ConflictError, NotFoundError } from '../middleware/error.middleware';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../middleware/error.middleware';
 import type { AdminFeatureFlag, CreateFeatureFlagInput, UpdateFeatureFlagInput } from '../validators/feature-flags.validator';
 
 type FlagRow = { key: string; name: string; description: string; stage: AdminFeatureFlag['stage']; organization_ids: number[]; updated_at: Date };
 type AuditActor = { adminId: number; ipAddress?: string; userAgent?: string };
 type Reader = Pick<Prisma.TransactionClient, '$queryRaw'>;
+
+/** Role authorization alone does not revoke a token after account deactivation. */
+export async function assertFeatureFlagAdminAccountActive(userId: number): Promise<void> {
+  const account = await prisma.users.findUnique({ where: { id: userId }, select: { is_active: true } });
+  if (account?.is_active !== true) throw new ForbiddenError('帳戶已被停用或不存在');
+}
 
 /** Map database metadata to the administrative API contract. */
 const asFlag = (row: FlagRow): AdminFeatureFlag => ({

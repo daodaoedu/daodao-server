@@ -8,7 +8,7 @@ jest.mock('../database/prisma.service', () => {
   return { prisma: new PrismaClient({ datasources: { db: { url: url.toString() } } }) };
 });
 import { prisma } from '../database/prisma.service';
-import { createFeatureFlag, getPublicFeatureFlags, listFeatureFlags, updateFeatureFlag } from '../feature-flags.service';
+import { assertFeatureFlagAdminAccountActive, createFeatureFlag, getPublicFeatureFlags, listFeatureFlags, updateFeatureFlag } from '../feature-flags.service';
 import type { UpdateFeatureFlagInput } from '../../validators/feature-flags.validator';
 const localDatabase = process.env.FEATURE_FLAGS_TEST_DATABASE_URL;
 const localSuite = localDatabase ? describe : describe.skip;
@@ -36,6 +36,19 @@ localSuite('feature registry PostgreSQL release and transaction contract', () =>
   });
   afterAll(async () => {
     await prisma.$disconnect(); await client.query('DROP SCHEMA feature_flags_service_v2_test CASCADE'); await client.end();
+  });
+  it('rechecks the current administrator account after deactivation, reactivation and deletion', async () => {
+    await expect(assertFeatureFlagAdminAccountActive(1)).resolves.toBeUndefined();
+    await client.query('UPDATE users SET is_active=false WHERE id=1');
+    await expect(assertFeatureFlagAdminAccountActive(1)).rejects.toMatchObject({ statusCode: 403 });
+    await client.query('UPDATE users SET is_active=true WHERE id=1');
+    await expect(assertFeatureFlagAdminAccountActive(1)).resolves.toBeUndefined();
+    await client.query('DELETE FROM organization_members WHERE user_id=1; DELETE FROM users WHERE id=1');
+    await expect(assertFeatureFlagAdminAccountActive(1)).rejects.toMatchObject({ statusCode: 403 });
+  });
+  it('rejects an unknown database account status instead of treating it as active', async () => {
+    await client.query('UPDATE users SET is_active=NULL WHERE id=1');
+    await expect(assertFeatureFlagAdminAccountActive(1)).rejects.toMatchObject({ statusCode: 403 });
   });
   it('registers arbitrary keys default-off, rejects duplicate creation and unknown updates', async () => {
     const created = await createFeatureFlag({ key: 'futureThirdFeature', name: 'Third', description: '' }, actor);
