@@ -69,7 +69,11 @@ describe('GET /admin/learning/certificates/:code/verify (public)', () => {
         status: 'valid',
       },
     });
-    expect(JSON.stringify(res.body)).not.toContain('42');
+    // Check identifier fields structurally: a public timestamp may legitimately contain 42.
+    expect(Object.keys(res.body).sort()).toEqual(['data', 'success', 'timestamp']);
+    expect(res.body).not.toHaveProperty('id');
+    expect(res.body.data).not.toHaveProperty('id');
+    expect(res.body.data.certificate).not.toHaveProperty('id');
   });
 
   it('reports a revoked certificate as not valid', async () => {
