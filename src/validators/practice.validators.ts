@@ -1563,6 +1563,7 @@ export const operationSuccessApiResponseSchema = apiSuccessResponseSchema(operat
 // 更新實踐反思請求
 export const patchReflectionSchema = z.object({
   reflection: z.string()
+    .trim()
     .min(1, '反思內容不可為空')
     .max(2000, '反思內容不可超過 2000 字')
     .openapi({
@@ -1582,6 +1583,7 @@ registry.register('PatchReflectionRequest', patchReflectionSchema);
 // 更新「接下來我想」請求
 export const patchNextIntentSchema = z.object({
   nextIntent: z.string()
+    .trim()
     .min(1, '「接下來我想」內容不可為空')
     .max(2000, '「接下來我想」內容不可超過 2000 字')
     .openapi({
