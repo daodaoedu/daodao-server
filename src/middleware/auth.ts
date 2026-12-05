@@ -15,6 +15,7 @@ import {
 } from '../types/auth.types';
 import { isTemporaryUser } from '../utils/user-type-detection';
 import { getAuthToken } from '../utils/cookie-config';
+import { isPurposeScopedToken } from '../services/email-verification-token.service';
 
 // AuthRequest has been deprecated in favor of the augmented Express Request type
 
@@ -46,7 +47,7 @@ export const authenticateJWT: RequestHandler = (req: Request, res: Response, nex
     const decoded = jwt.verify(token, secret);
 
     // 將解碼後的用戶信息添加到請求對象中
-    if (typeof decoded === 'object' && decoded !== null) {
+    if (typeof decoded === 'object' && decoded !== null && !isPurposeScopedToken(decoded)) {
       req.user = decoded as UserJwtPayload;
       req.isTemporary = decoded.isTemp || false;
     } else {
@@ -100,7 +101,7 @@ export const optionalAuth: RequestHandler = (req: Request, res: Response, next: 
       return;
     }
     const decoded = jwt.verify(token, secret);
-    if (typeof decoded === 'object' && decoded !== null) {
+    if (typeof decoded === 'object' && decoded !== null && !isPurposeScopedToken(decoded)) {
       req.user = decoded as UserJwtPayload;
       req.isTemporary = (decoded as UserJwtPayload).isTemp || false;
     }
@@ -179,6 +180,10 @@ export const authenticateWithOptions = (options: AuthMiddlewareOptions = {}): Re
       }
 
       const decoded = jwt.verify(token, secret);
+
+      if (isPurposeScopedToken(decoded)) {
+        throw new jwt.JsonWebTokenError('purpose-scoped token is not a login token');
+      }
 
       if (typeof decoded === 'object' && decoded !== null) {
         const payload = decoded as UserJwtPayload;

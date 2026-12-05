@@ -488,6 +488,8 @@ model practices {
   practice_templates       practice_templates?       @relation(fields: [template_id], references: [id], onUpdate: NoAction)
   users                    users                     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
+  practice_checkin_subjects practice_checkin_subjects[]
+
   @@index([start_date, end_date], map: "idx_practices_dates")
   @@index([status], map: "idx_practices_status")
   @@index([privacy_status], map: "idx_practices_privacy_status")
@@ -958,6 +960,8 @@ model users {
   chat_messages_deleted_by             chat_messages[]        @relation("ChatMessageDeletedBy")
   chat_message_likes                   chat_message_likes[]
   chat_room_reads                      chat_room_reads[]
+
+  practice_checkin_subjects practice_checkin_subjects[]
 
   @@index([education_stage], map: "idx_users_education_stage")
   @@index([location_id], map: "idx_users_location_id")
@@ -2097,6 +2101,9 @@ model cohort_messages {
   sent_at           DateTime                  @default(now()) @db.Timestamptz(6)
   /// 指定打卡留言時的打卡；NULL＝對實踐留言或舊資料
   checkin_id        Int?
+  /// Original check-in subject retained before FK is nulled on deletion.
+  original_checkin_id Int?
+  original_checkin practice_checkin_subjects? @relation(fields: [original_checkin_id], references: [checkin_id], onDelete: SetNull, onUpdate: NoAction)
   /// 同交易建立的 comments 列（partial unique：comment_id IS NOT NULL）；NULL＝舊資料無可證實的對應留言
   comment_id        Int?
   /// 前端每次邏輯提交的識別（partial unique：sender_user_id + submission_id）
@@ -2110,6 +2117,8 @@ model cohort_messages {
   template          cohort_message_templates? @relation(fields: [template_id], references: [id], onUpdate: NoAction, map: "fk_cohort_messages_template")
 
   @@index([cohort_id, recipient_user_id, sent_at(sort: Desc)], map: "idx_cohort_messages_cohort_recipient_sent")
+  @@index([checkin_id], map: "idx_cohort_messages_checkin")
+  @@index([original_checkin_id], map: "idx_cohort_messages_original_checkin")
 }
 
 /// 組織成員；是否存在此關係即為燈塔登入門檻。
@@ -2653,4 +2662,18 @@ model survey_response_deletion_audits {
   survey surveys @relation(fields: [survey_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   actor users? @relation(fields: [actor_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
   @@index([survey_id], map: "idx_survey_response_deletion_audits_survey_id")
+}
+
+/// Minimal subject metadata retained after check-in deletion; grants no access.
+model practice_checkin_subjects {
+  checkin_id            Int       @id
+  practice_id           Int
+  subject_owner_user_id Int
+  practices             practices @relation(fields: [practice_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users                 users     @relation(fields: [subject_owner_user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  cohort_messages cohort_messages[]
+
+  @@index([practice_id], map: "idx_practice_checkin_subjects_practice")
+  @@index([subject_owner_user_id], map: "idx_practice_checkin_subjects_owner")
 }

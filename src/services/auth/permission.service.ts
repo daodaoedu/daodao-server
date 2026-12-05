@@ -5,6 +5,7 @@
 
 import { prisma } from '../database/prisma.service';
 import type { users, roles, permissions } from '../../../generated/prisma';
+import { isAdminRoleName, isSuperAdminRoleName } from '../../constants/roles';
 
 /**
  * 權限服務類
@@ -268,8 +269,8 @@ export class PermissionService {
    */
   async isSuperAdmin(userId: number): Promise<boolean> {
     try {
-      // hasRole 已經是不區分大小寫的比較
-      return await this.hasRole(userId, 'superadmin');
+      const userRoles = await this.getUserRoles(userId);
+      return userRoles.some(role => isSuperAdminRoleName(role.name));
     } catch (error) {
       console.error('Error checking super admin:', error);
       return false;
@@ -304,10 +305,7 @@ export class PermissionService {
   async isAdmin(userId: number): Promise<boolean> {
     try {
       const userRoles = await this.getUserRoles(userId);
-      return userRoles.some(role => {
-        const name = role.name?.toLowerCase();
-        return name === 'admin' || name === 'superadmin' || name === 'super_admin';
-      });
+      return userRoles.some(role => isAdminRoleName(role.name));
     } catch (error) {
       console.error('Error checking admin status:', error);
       return false;

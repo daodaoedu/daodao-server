@@ -26,6 +26,7 @@ import redis from './services/database/redis.service';
 import { loggerService } from './services/logging/logger.service';
 import { validateFutureLetterEncryptionConfig } from './config/future-letter-encryption.config';
 import { getAuthCookieName } from './utils/cookie-config';
+import { createCorsOptions } from './config/cors.config';
 // BullMQ
 import {
   getRawConnection,
@@ -149,55 +150,8 @@ app.use(cookieParser()); // 解析 Cookie，用於 Cookie 認證
 // 設置 trust proxy
 app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
 
-// CORS 配置
-const corsOptions = {
-  origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-    const allowedOrigins = [
-      process.env.FRONTEND_URL,
-      'http://localhost:4000',
-      'https://www.daoedu.tw',
-      'https://staging-daodao-f2e.daoedu.workers.dev',
-      // daodao.so 域名（正式環境）
-      'https://daodao.so',
-      'https://app.daodao.so',
-      // daodao.so 域名（測試環境）
-      'https://dev.daodao.so',
-      'https://app-dev.daodao.so',
-      // daodao.so 域名（Feature 環境）
-      'https://feat.daodao.so',
-      'https://app-feat.daodao.so'
-    ];
-    const daodaoTestPattern = /^https:\/\/[\w-]+\.daodao-notion-test\.pages\.dev$/;
-    const daodaoSoPattern = /^https:\/\/[\w-]+\.daodao\.so$/;
-    const devPattern = /^https:\/\/[\w-]+\.daoedu\.workers\.dev$/;
-    const localhostPattern = /^https?:\/\/localhost(:[0-9]+)?$/;
-    const chromeExtensionPattern = /^chrome-extension:\/\//;
-
-    // 允許沒有 origin 的請求（例如從同源或某些工具的請求）
-    // 允許已配置的來源
-    // 允許 Chrome 擴充功能
-    // 允許本地開發
-    // 允許所有 daodao.so 子域名
-    if (!origin ||
-      allowedOrigins.includes(origin) ||
-      daodaoTestPattern.test(origin) ||
-      daodaoSoPattern.test(origin) ||
-      devPattern.test(origin) ||
-      localhostPattern.test(origin) ||
-      chromeExtensionPattern.test(origin)) {
-      callback(null, true);
-    } else {
-      // 對於靜態資源（如 favicon），允許所有來源
-      callback(null, false);
-    }
-  },
-  methods: "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-  credentials: true,
-  optionsSuccessStatus: 204
-};
-
-// 使用 CORS 中間件
-app.use(cors(corsOptions));
+// CORS 配置（允許來源見 config/cors.config.ts）
+app.use(cors(createCorsOptions()));
 
 // Rate limiting
 const globalLimiter = createSharedRateLimiter('server-global', {

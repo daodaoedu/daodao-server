@@ -805,6 +805,7 @@ describe('Practice CheckIn Service', () => {
       });
 
       prismaMock.practice_checkins.findFirst.mockResolvedValue(createTestCheckIn({ id: 30 }) as any);
+      prismaMock.$queryRaw.mockResolvedValue([{ id: 1 }]);
       prismaMock.entity_tags.deleteMany.mockResolvedValue({ count: 0 } as any);
       prismaMock.practice_checkins.delete.mockResolvedValue(createTestCheckIn({ id: 30 }) as any);
       prismaMock.practice_checkins.count.mockResolvedValue(29); // 刪除後剩 29 次（未封頂會算出 1500%）

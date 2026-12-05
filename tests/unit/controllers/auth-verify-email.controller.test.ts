@@ -13,8 +13,9 @@ jest.mock('@/services/email/welcome-email.service', () => ({
   sendWelcomeEmailInBackground: (...args: unknown[]) => mockSendWelcomeEmailInBackground(...args),
   sendWelcomeEmailToUser: jest.fn(),
 }));
-jest.mock('@/services/jwt.service', () => ({
-  jwtService: { verifyToken: (...args: unknown[]) => mockVerifyToken(...args) },
+jest.mock('@/services/email-verification-token.service', () => ({
+  verifyEmailVerificationToken: (...args: unknown[]) => mockVerifyToken(...args),
+  generateEmailVerificationToken: jest.fn(),
 }));
 jest.mock('@/services/auth/auth.service', () => ({
   authService: {
@@ -51,7 +52,7 @@ const run = async (handler: unknown, req: Partial<Request>) => {
 describe('verify-email handlers → welcome email', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockVerifyToken.mockReturnValue({ _id: 'ext-1' });
+    mockVerifyToken.mockReturnValue({ ok: true, userId: 42, externalId: 'ext-1' });
     mockFindUserByExternalId.mockResolvedValue({
       success: true,
       data: { id: 42, verified: false, referral_source: 'facebook' },

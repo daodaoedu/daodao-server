@@ -5,6 +5,10 @@
 
 import { Request, Response } from 'express';
 import { jwtService } from '../services/jwt.service';
+import {
+  generateEmailVerificationToken,
+  verifyEmailVerificationToken
+} from '../services/email-verification-token.service';
 import { emailService } from '../services/email/email.service';
 import { sendWelcomeEmailInBackground } from '../services/email/welcome-email.service';
 import { authService } from '../services/auth/auth.service';
@@ -36,6 +40,7 @@ import { isCustomScheme, buildRedirectUrl } from '../utils/redirect-validation';
 import { oauthNonceService } from '../services/auth/oauth-nonce.service';
 import { authCodeService } from '../services/auth/auth-code.service';
 import { extractDeviceInfo } from '../utils/device-info.utils';
+import { isAdminRoleName } from '../constants/roles';
 
 /**
  * 嘗試自動認領匿名測驗結果（從 quiz_claim cookie）。
@@ -217,8 +222,9 @@ export const googleCallback = asyncHandler(async (req: Request, res: Response) =
   } else if (oauthState.source === 'admin') {
     // Admin UI 登入：檢查是否有 admin 角色
     const adminFrontendUrl = process.env.ADMIN_FRONTEND_URL || 'http://localhost:3002';
+    // roles.name 實際值是 Admin／SuperAdmin，與 PermissionService 共用同一個判斷
     const hasAdminRole = Array.isArray(payload.roles) && payload.roles.some(
-      (role: string) => role === 'super_admin' || role === 'admin'
+      (role: string) => isAdminRoleName(role)
     );
 
     if (!hasAdminRole) {
@@ -459,16 +465,16 @@ export const verifyEmail = asyncHandler(async (req: Request, res: Response) => {
   try {
     const cleanedToken = token.replace('Bearer', '').trim();
 
-    const decoded = jwtService.verifyToken(cleanedToken);
+    const decoded = verifyEmailVerificationToken(cleanedToken);
 
-    if (decoded.error) {
+    if (!decoded.ok) {
       throw new BadRequestError('無效的驗證令牌');
     }
 
     // 使用 external_id 查找用戶
-    const userResponse = await authService.findUserByExternalId(decoded._id || '');
+    const userResponse = await authService.findUserByExternalId(decoded.externalId);
 
-    if (!userResponse.success || !userResponse.data) {
+    if (!userResponse.success || !userResponse.data || userResponse.data.id !== decoded.userId) {
       throw new NotFoundError('用戶不存在');
     }
 
@@ -524,16 +530,16 @@ export const verifyEmailGet = asyncHandler(async (req: Request, res: Response) =
   try {
     const cleanedToken = token.replace('Bearer', '').trim();
 
-    const decoded = jwtService.verifyToken(cleanedToken);
+    const decoded = verifyEmailVerificationToken(cleanedToken);
 
-    if (decoded.error) {
+    if (!decoded.ok) {
       return res.redirect(`${frontendUrl}/auth/verify-email?status=error&message=invalid_token`);
     }
 
     // 使用 external_id 查找用戶
-    const userResponse = await authService.findUserByExternalId(decoded._id || '');
+    const userResponse = await authService.findUserByExternalId(decoded.externalId);
 
-    if (!userResponse.success || !userResponse.data) {
+    if (!userResponse.success || !userResponse.data || userResponse.data.id !== decoded.userId) {
       return res.redirect(`${frontendUrl}/auth/verify-email?status=error&message=user_not_found`);
     }
 
@@ -589,16 +595,15 @@ export const resendVerificationEmail = asyncHandler(async (req: Request, res: Re
     }
   });
 
-  if (user && !user.verified) {
-    const newToken = jwtService.generateToken({
+  if (user && !user.verified && user.external_id) {
+    const verificationToken = generateEmailVerificationToken({
       id: user.id,
-      _id: user.external_id || '',
-      isTemp: false,
+      externalId: user.external_id,
     });
 
     await emailService.sendVerificationEmail(
       email,
-      `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${newToken}`,
+      `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${encodeURIComponent(verificationToken)}`,
       user.nickname || undefined,
       user.id
     );

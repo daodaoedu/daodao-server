@@ -1064,6 +1064,19 @@ export async function deleteCheckIn(
 
   try {
     const remainingCheckIns = await prismaClient.$transaction(async (tx) => {
+      // Account deletion locks users before cascading to practices/check-ins.
+      // Take the same parent-to-child order before acquiring a check-in row lock.
+      const owners = await tx.$queryRaw<Array<{ id: number }>>`
+        SELECT id FROM users WHERE id = ${userId} FOR KEY SHARE
+      `;
+      const practices = owners.length === 0 ? [] : await tx.$queryRaw<Array<{ id: number }>>`
+        SELECT id FROM practices WHERE id = ${practiceId} FOR KEY SHARE
+      `;
+      const current = practices.length === 0 ? null : await tx.practice_checkins.findFirst({
+        where: { id: checkInId, practice_id: practiceId, user_id: userId }
+      });
+      if (!current) throw new NotFoundError('簽到記錄不存在或沒有權限刪除');
+
       // 刪除關聯的標籤
       await tx.entity_tags.deleteMany({
         where: {
@@ -1122,6 +1135,7 @@ export async function deleteCheckIn(
     return createSuccessResponse({ deleted: true });
 
   } catch (error) {
+    if (error instanceof NotFoundError) throw error;
     loggerService.error('Failed to delete check-in', { checkInId, practiceId, userId, error });
     throw new InternalServerError('刪除簽到記錄失敗');
   }
