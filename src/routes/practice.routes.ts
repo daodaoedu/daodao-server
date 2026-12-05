@@ -54,6 +54,7 @@ import {
   patchNextIntentSchema,
   patchSelectedCheckinsSchema,
   createInsightFeedbackSchema,
+  patchSummarySettingsSchema,
   // Practice Template
   practiceTemplateQuerySchema,
   practiceTemplateParamsSchema,
@@ -1630,6 +1631,35 @@ router.patch('/:id/selected-checkins',
   validate(practiceParamsSchema, 'params'),
   validate(patchSelectedCheckinsSchema, 'body'),
   practiceController.patchSelectedCheckins as RequestHandler);
+
+/**
+ * GET /practices/:id/summary
+ * 取得實踐總結頁資料；本人看完整版，訪客僅在已結束且公開時可讀
+ * OpenAPI 註冊見 practice-helpers.routes.ts
+ */
+router.get('/:id/summary',
+  optionalAuth,
+  validate(practiceParamsSchema, 'params'),
+  practiceController.getPracticeSummary as RequestHandler);
+
+/**
+ * PATCH /practices/:id/summary-settings
+ * 更新總結公開與逐筆隱藏設定（僅本人、僅已結束）
+ */
+router.patch('/:id/summary-settings',
+  authenticate,
+  validate(practiceParamsSchema, 'params'),
+  validate(patchSummarySettingsSchema, 'body'),
+  practiceController.patchSummarySettings as RequestHandler);
+
+/**
+ * POST /practices/:id/summary/first-view
+ * 記錄本人首次開啟總結（慶祝動畫只播一次）
+ */
+router.post('/:id/summary/first-view',
+  authenticate,
+  validate(practiceParamsSchema, 'params'),
+  practiceController.recordSummaryFirstView as RequestHandler);
 
 /**
  * POST /practices/:id/insight-feedback

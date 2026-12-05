@@ -10,7 +10,7 @@ describe('cohortExportService', () => {
     await expect(cohortExportService.setConsent(8, 42, true, now)).resolves.toEqual({ cohortId: 8, consent: true, optedInAt: now });
     expect(prismaMock.cohort_enrollments.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { export_opt_in: true, export_opted_in_at: now } });
   });
-  it('exports only opt-in learners with nickname/checkins/reflection and audits scope without email', async () => {
+  it('exports only opt-in learners with nickname/checkins, never the owner-only reflection, and audits scope without email', async () => {
     prismaMock.cohorts.findFirst.mockResolvedValue({ id: 8 } as never);
     prismaMock.cohort_enrollments.findMany.mockResolvedValue([{
       email: 'private@example.com',
@@ -22,8 +22,11 @@ describe('cohortExportService', () => {
       }] }
     }] as never);
     const result = await cohortExportService.exportOutcome(2, 8, 42, new Date('2026-07-22T00:00:00Z'));
-    expect(result.learners).toEqual([{ nickname: '小島', practices: [{ practiceGroup: 'template:4', title: '每日反思', checkinSummary: ['今天完成了'], reflectionExcerpt: '心得內容' }] }]);
+    expect(result.learners).toEqual([{ nickname: '小島', practices: [{ practiceGroup: 'template:4', title: '每日反思', checkinSummary: ['今天完成了'] }] }]);
     expect(JSON.stringify(result)).not.toContain('private@example.com');
+    // daodao#598：「這次的收穫」僅本人可讀，組織匯出不得含有
+    expect(JSON.stringify(result)).not.toContain('心得內容');
+    expect(JSON.stringify(result)).not.toContain('reflection');
     expect(prismaMock.cohort_enrollments.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { cohort_id: 8, export_opt_in: true, user_id: { not: null } } }));
     expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
     expect(prismaMock.$executeRaw.mock.calls.flat()).toEqual(expect.arrayContaining([

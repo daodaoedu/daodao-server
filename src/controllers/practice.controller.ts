@@ -11,6 +11,7 @@ import * as practiceInteractionService from '../services/practice-interaction.se
 import * as encouragementService from '../services/encouragement.service';
 import * as tagPromptService from '../services/tag-prompt.service';
 import * as practiceTemplateService from '../services/practice-template.service';
+import * as practiceSummaryService from '../services/practice-summary.service';
 import { externalToInternalId } from '../services/id-converter.service';
 import { asyncHandler } from '../middleware/error.middleware';
 import { BadRequestError, UnauthorizedError, NotFoundError } from '../middleware/error.middleware';
@@ -54,6 +55,9 @@ import {
   nextIntentApiResponseSchema,
   selectedCheckinsApiResponseSchema,
   insightFeedbackApiResponseSchema,
+  practiceSummaryApiResponseSchema,
+  summarySettingsApiResponseSchema,
+  summaryFirstViewApiResponseSchema,
   // Request validation schemas
   checkInSchema,
   updateCheckInSchema
@@ -894,6 +898,48 @@ export class PracticeController {
     const validatedResponse = selectedCheckinsApiResponseSchema.parse(result);
 
     res.json(validatedResponse);
+  });
+
+  /**
+   * 取得實踐總結頁資料（本人完整版／訪客公開版）
+   * GET /api/v1/practices/:id/summary
+   */
+  getPracticeSummary = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'private, no-store');
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceSummaryService.getPracticeSummary(practiceId, req.user?.id);
+
+    res.json(practiceSummaryApiResponseSchema.parse(result));
+  });
+
+  /**
+   * 更新實踐總結分享設定
+   * PATCH /api/v1/practices/:id/summary-settings
+   */
+  patchSummarySettings = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceSummaryService.updateSummarySettings(practiceId, req.user.id, req.body);
+
+    res.json(summarySettingsApiResponseSchema.parse(result));
+  });
+
+  /**
+   * 記錄本人首次開啟總結
+   * POST /api/v1/practices/:id/summary/first-view
+   */
+  recordSummaryFirstView = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceSummaryService.recordSummaryFirstView(practiceId, req.user.id);
+
+    res.json(summaryFirstViewApiResponseSchema.parse(result));
   });
 
   /**

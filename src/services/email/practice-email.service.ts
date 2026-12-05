@@ -1173,6 +1173,14 @@ export function generateWeeklySummaryEmailContent(
 }
 
 /**
+ * 結束信「寫下我的回顧」連結：直達總結頁回顧區並開啟填寫（daodao#598 FR-002）
+ * @param practiceId 實踐 external ID（UUID）
+ */
+export function buildReflectionUrl(practiceId: string): string {
+  return `${process.env.FRONTEND_URL}/practices/${practiceId}/summary?writeReflection=1#practice-reflection`;
+}
+
+/**
  * 生成結束總結郵件內容 (PE07-PE08)
  * @see docs/practice-mvp/practice-email-templates.md Section 8-9
  *
@@ -1247,7 +1255,7 @@ export function generateFinalSummaryEmailContent(
         謝謝你，讓我們參與了這段旅程。
       </p>
 
-      ${generateCtaButton({ text: '觀看你的實踐總結', url: `${process.env.FRONTEND_URL}/practices/${variables.practiceId}`, color: 'orange' })}
+      ${generateCtaButton({ text: '寫下我的回顧', url: buildReflectionUrl(variables.practiceId), color: 'orange' })}
 
       ${generateDivider()}
       ${generateAuthorSection()}
@@ -1295,7 +1303,7 @@ export function generateFinalSummaryEmailContent(
         用舒服的節奏，探索學習生活。
       </p>
 
-      ${generateCtaButton({ text: '探索更多實踐', url: `${process.env.FRONTEND_URL}/practices`, color: 'cyan' })}
+      ${generateCtaButton({ text: '寫下我的回顧', url: buildReflectionUrl(variables.practiceId), color: 'orange' })}
 
       ${generateDivider()}
       ${generateAuthorSection()}
