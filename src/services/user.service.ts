@@ -8,6 +8,7 @@ import { recordBlogRegistrationSource, prepareBlogRegistrationSource } from './b
 import { anonymizeCohortEnrollments } from './cohort-anonymization.service';
 import { anonymizeCohortResourceAuthors } from './cohort-resource-author-anonymization.service';
 import { jwtService } from './jwt.service';
+import { generateEmailVerificationToken } from './email-verification-token.service';
 import { emailService } from './email/email.service';
 import { sendWelcomeEmailInBackground } from './email/welcome-email.service';
 import { quizService } from './quiz.service';
@@ -1074,10 +1075,15 @@ const createUser = async (
 
     // 收集郵件發送資料，在 transaction commit 後才發送
     let pendingEmail: PendingEmailData | null = null;
-    if (isSendEmail && !tempUser.verified_login_email && createdUser.contacts?.email) {
+    if (isSendEmail && !tempUser.verified_login_email && createdUser.contacts?.email && createdUser.external_id) {
+      // 驗證信連結只放驗證專用 token，不放上面回給前端的登入 token
+      const verificationToken = generateEmailVerificationToken({
+        id: createdUser.id,
+        externalId: createdUser.external_id,
+      });
       pendingEmail = {
         email: createdUser.contacts.email,
-        verifyLink: `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${newToken}`,
+        verifyLink: `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${encodeURIComponent(verificationToken)}`,
         nickname: createdUser.nickname || undefined,
         userId: createdUser.id
       };

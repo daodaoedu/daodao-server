@@ -100,11 +100,20 @@ services:
       - redis_prod_data:/data
     networks:
       - prod-daodao-network
-    healthcheck:
+    # 啟動期每 2 秒檢查（depends_on service_healthy 不變慢），之後每 30 秒一次
+    healthcheck: &redis-healthcheck
       test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
+      interval: 30s
       timeout: 5s
       retries: 5
+      start_period: 10s
+      start_interval: 2s
+    # 限制 json-file log 大小（10m x 3），讓 Docker 自行輪替
+    logging: &redis-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   redis_production:
     image: redis:6
@@ -114,11 +123,8 @@ services:
       - redis_production_data:/data
     networks:
       - prod-daodao-network
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+    healthcheck: *redis-healthcheck
+    logging: *redis-logging
 
   redis_dev:
     image: redis:6
@@ -128,11 +134,8 @@ services:
       - redis_dev_data:/data
     networks:
       - dev-daodao-network
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+    healthcheck: *redis-healthcheck
+    logging: *redis-logging
 
   nginx:
     image: nginx:latest

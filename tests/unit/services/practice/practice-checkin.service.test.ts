@@ -109,6 +109,8 @@ describe('Practice CheckIn Service', () => {
     cohort_resources_initialized_at: null,
     title: 'TypeScript 學習',
     practice_action: '閱讀技術書籍',
+    expected_outcome: null,
+    expected_outcome_shared: false,
     start_date: futureStart,
     end_date: futureEnd,
     duration_days: 14,
@@ -803,6 +805,7 @@ describe('Practice CheckIn Service', () => {
       });
 
       prismaMock.practice_checkins.findFirst.mockResolvedValue(createTestCheckIn({ id: 30 }) as any);
+      prismaMock.$queryRaw.mockResolvedValue([{ id: 1 }]);
       prismaMock.entity_tags.deleteMany.mockResolvedValue({ count: 0 } as any);
       prismaMock.practice_checkins.delete.mockResolvedValue(createTestCheckIn({ id: 30 }) as any);
       prismaMock.practice_checkins.count.mockResolvedValue(29); // 刪除後剩 29 次（未封頂會算出 1500%）

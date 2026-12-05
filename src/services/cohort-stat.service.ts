@@ -17,6 +17,7 @@ export interface CohortMetrics {
 
 const count = (value: bigint | number | undefined): number => Number(value ?? 0);
 
+/** 期間快照指標；打卡逐筆只計所屬實踐起訖內的（daodao#576 FR-015，缺起訖的實踐 BETWEEN NULL 不計） */
 export const computeCohortMetrics = async (cohortId: number, periodStart: Date, periodEnd: Date): Promise<CohortMetrics> => {
   const [enrollmentRows, practiceRows, checkinRows, tagRows, hourRows, dailyRows, blockerRows, outcomeRows] = await Promise.all([
     prisma.$queryRaw<Array<{ enrolled: bigint; exited: bigint }>>`
@@ -33,6 +34,7 @@ export const computeCohortMetrics = async (cohortId: number, periodStart: Date, 
       FROM practices p JOIN practice_checkins pc ON pc.practice_id = p.id
       WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
         AND pc.created_at >= ${periodStart} AND pc.created_at < ${periodEnd}
+        AND pc.checkin_date BETWEEN p.start_date AND p.end_date
     `,
     prisma.$queryRaw<Array<{ tag: string; count: bigint }>>`
       SELECT t.name AS tag, COUNT(*)::bigint AS count
@@ -46,6 +48,7 @@ export const computeCohortMetrics = async (cohortId: number, periodStart: Date, 
       FROM practices p JOIN practice_checkins pc ON pc.practice_id = p.id
       WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
         AND pc.created_at >= ${periodStart} AND pc.created_at < ${periodEnd}
+        AND pc.checkin_date BETWEEN p.start_date AND p.end_date
       GROUP BY hour ORDER BY hour
     `,
     prisma.$queryRaw<Array<{ day: Date; count: bigint }>>`
@@ -53,6 +56,7 @@ export const computeCohortMetrics = async (cohortId: number, periodStart: Date, 
       FROM practices p JOIN practice_checkins pc ON pc.practice_id = p.id
       WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
         AND pc.created_at >= ${periodStart} AND pc.created_at < ${periodEnd}
+        AND pc.checkin_date BETWEEN p.start_date AND p.end_date
       GROUP BY pc.checkin_date ORDER BY pc.checkin_date
     `,
     prisma.$queryRaw<Array<{ mood: string; count: bigint }>>`
@@ -60,13 +64,14 @@ export const computeCohortMetrics = async (cohortId: number, periodStart: Date, 
       FROM practices p JOIN practice_checkins pc ON pc.practice_id = p.id
       WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
         AND pc.created_at >= ${periodStart} AND pc.created_at < ${periodEnd}
+        AND pc.checkin_date BETWEEN p.start_date AND p.end_date
         AND pc.mood IN ('give_up','frustrated','bored')
       GROUP BY pc.mood ORDER BY count DESC
     `,
     prisma.$queryRaw<Array<{ completed_members: bigint; sustained_members: bigint }>>`
       WITH member_weeks AS (
         SELECT p.user_id, COUNT(DISTINCT DATE_TRUNC('week', pc.checkin_date)) AS active_weeks
-        FROM practices p LEFT JOIN practice_checkins pc ON pc.practice_id = p.id
+        FROM practices p LEFT JOIN practice_checkins pc ON pc.practice_id = p.id AND pc.checkin_date BETWEEN p.start_date AND p.end_date
         WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
         GROUP BY p.user_id
       )

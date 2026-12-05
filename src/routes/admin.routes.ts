@@ -1418,7 +1418,8 @@ router.delete('/learning/certificates/templates/:id', authenticateAny, requireAd
 router.post('/learning/certificates/issue', authenticateAny, requireAdmin, adminLearningController.issueCertificate as RequestHandler);
 router.post('/learning/certificates/bulk-issue', authenticateAny, requireAdmin, adminLearningController.bulkIssueCertificate as RequestHandler);
 router.get('/learning/certificates', authenticateAny, requireAdmin, adminLearningController.listIssuedCertificates as RequestHandler);
-router.get('/learning/certificates/:id/verify', adminLearningController.verifyCertificate as RequestHandler);
+// 公開驗證：不需登入，只接受不可猜的 verify_code（#332）
+router.get('/learning/certificates/:code/verify', adminLearningController.verifyCertificate as RequestHandler);
 router.get('/learning/paths', authenticateAny, requireAdmin, adminLearningController.listPaths as RequestHandler);
 router.post('/learning/paths', authenticateAny, requireAdmin, adminLearningController.createPath as RequestHandler);
 router.put('/learning/paths/:id', authenticateAny, requireAdmin, adminLearningController.updatePath as RequestHandler);

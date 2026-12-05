@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { practiceGroupKeySchema, practiceGroupOptionSchema } from './cohort-dashboard.validators';
 
 export const ACTIVITY_TYPES = ['checkin', 'comment', 'rhythm'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
@@ -12,7 +13,7 @@ export const cohortActivityQuerySchema = z.object({
   from: dateSchema.optional().openapi({ description: '起始日（場次時區日曆日）；預設今天往前 6 天；超出最近 7 天會被夾回範圍' }),
   to: dateSchema.optional().openapi({ description: '結束日；預設今天；早於 from 時自動對調' }),
   type: z.enum(ACTIVITY_TYPES).optional().openapi({ description: '類型篩選：checkin（打卡）| comment（留言與回應）| rhythm（節奏變化）；不帶＝全部' }),
-  practiceTitle: z.string().trim().min(1).max(100).optional().openapi({ description: '只看這個實踐（與儀表板一樣以實踐名稱分組）' }),
+  practiceGroup: practiceGroupKeySchema.optional().openapi({ description: '只看這個模板分組（取代舊 practiceTitle；與儀表板同一套分組）：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`', example: 'template:12' }),
   q: z.string().trim().max(100).optional().openapi({ description: '關鍵字：比對成員、實踐、摘要、meta 與類型（不比對詳細內容）' }),
   hasText: z.preprocess(value => value === 'true' || value === true, z.boolean()).optional().default(false).openapi({ description: '只看有文字內容的動態（打卡有筆記、留言／回應）' }),
   limit: z.coerce.number().int().min(1).max(100).optional().default(50),
@@ -55,8 +56,8 @@ export const cohortActivityResponseSchema = z.object({
     max: z.string().openapi({ description: '可選的最晚日期（今天）' }),
     timezone: z.string()
   }),
-  filters: z.object({ type: z.enum(ACTIVITY_TYPES).nullable(), practiceTitle: z.string().nullable(), q: z.string().nullable(), hasText: z.boolean() }),
-  practices: z.array(z.object({ title: z.string() })).openapi({ description: '實踐篩選選項（本場次實踐名稱）' }),
+  filters: z.object({ type: z.enum(ACTIVITY_TYPES).nullable(), practiceGroup: z.string().nullable().openapi({ description: '目前套用的模板分組（取代舊 practiceTitle）' }), q: z.string().nullable(), hasText: z.boolean() }),
+  practices: z.array(practiceGroupOptionSchema).openapi({ description: '模板分組篩選選項（與儀表板相同：以 templateId 分組，無模板以 practiceId；取代舊的 {title}）' }),
   stats: cohortActivityStatsSchema.openapi({ description: '四張統計卡，與 items 套用同一組篩選' }),
   total: z.number().int().nonnegative().openapi({ description: '符合篩選的總筆數（= stats.total）' }),
   items: z.array(cohortActivityItemSchema)

@@ -50,6 +50,21 @@ export function hasRoleLevel(userRole: RoleValue, requiredRole: RoleValue): bool
 }
 
 /**
+ * 正規化角色名稱：不分大小寫、忽略底線／連字號／空白
+ * DB 的 roles.name 是 "SuperAdmin"，常數是 "super_admin"，兩者都要視為同一角色
+ */
+const normalizeRoleName = (name: string | null | undefined): string =>
+  (name ?? '').toLowerCase().replace(/[\s_-]/g, '');
+
+/** 是否為超級管理員角色名稱（isAdmin／isSuperAdmin 共用的唯一判斷） */
+export const isSuperAdminRoleName = (name: string | null | undefined): boolean =>
+  normalizeRoleName(name) === normalizeRoleName(ROLES.SUPER_ADMIN);
+
+/** 是否為管理員角色名稱（含超級管理員） */
+export const isAdminRoleName = (name: string | null | undefined): boolean =>
+  normalizeRoleName(name) === normalizeRoleName(ROLES.ADMIN) || isSuperAdminRoleName(name);
+
+/**
  * 獲取角色的中文名稱
  */
 export const ROLE_NAMES = {

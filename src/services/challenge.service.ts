@@ -3,7 +3,7 @@ import { loggerService } from './logging/logger.service';
 import { prisma } from './database/prisma.service';
 import { ensureCohortDrafts } from './cohort-draft.service';
 import { PROGRAM_KINDS } from '../constants/program-kind';
-import { dateOf, deriveChallengeJoinability, deriveRunStatus, today } from './cohort-run-state';
+import { deriveChallengeJoinability, deriveRunStatus } from './cohort-run-state';
 
 /** 探索頁與詳情共用的查詢欄位 */
 const challengeSelect = {
@@ -109,12 +109,11 @@ const listMine = async (userId: number, now = new Date()) => {
   });
 };
 
-/** 探索共同挑戰頁：列出已發佈且未結束的挑戰（未登入可看） */
+/** 探索共同挑戰頁：列出已發佈、主題未封存的挑戰，含已結束（FR-CC-04 結束後仍可查看；探索頁有「已結束」分區，daodao#570）。未登入可看 */
 const list = async (userId: number | null, now = new Date()) => {
   const rows = await prisma.cohorts.findMany({
     where: {
       status: 'published',
-      end_date: { gte: dateOf(today(now)) },
       program: { kind: PROGRAM_KINDS.CHALLENGE, archived_at: null, deleted_at: null }
     },
     select: challengeSelect,

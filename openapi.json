@@ -1202,6 +1202,14 @@
       "PracticeEntity": {
         "type": "object",
         "properties": {
+          "expectedOutcome": {
+            "type": "string",
+            "description": "作者期待實踐後的收獲"
+          },
+          "expectedOutcomeShared": {
+            "type": "boolean",
+            "description": "期待文字是否已分享"
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -5599,6 +5607,16 @@
             "description": "父留言 ID",
             "example": null
           },
+          "authorRole": {
+            "type": "string",
+            "enum": [
+              "coach",
+              "participant",
+              "unknown"
+            ],
+            "description": "留言當時作者身分：coach 帶領人、participant 一般、unknown 舊資料未記錄（不以現今身分推定）",
+            "example": "participant"
+          },
           "user": {
             "allOf": [
               {
@@ -5620,6 +5638,7 @@
           "createdAt",
           "updatedAt",
           "parent_id",
+          "authorRole",
           "user"
         ],
         "description": "留言基本資料"
@@ -20575,6 +20594,29 @@
             "minimum": 0,
             "description": "留言數",
             "example": 3
+          },
+          "cohortId": {
+            "type": "integer",
+            "nullable": true,
+            "description": "所屬 cohort（燈塔場次或共同挑戰）ID；個人實踐為 null（daodao#569）",
+            "example": 12
+          },
+          "cohortStartDate": {
+            "type": "string",
+            "nullable": true,
+            "description": "所屬 cohort 開始日（YYYY-MM-DD）；個人實踐為 null",
+            "example": "2024-01-15"
+          },
+          "cohortEndDate": {
+            "type": "string",
+            "nullable": true,
+            "description": "所屬 cohort 結束日（YYYY-MM-DD）；個人實踐為 null",
+            "example": "2024-02-15"
+          },
+          "isChallenge": {
+            "type": "boolean",
+            "description": "所屬 cohort 是否為共同挑戰；首頁據此改用實踐自身日期判斷顯示期間",
+            "example": false
           }
         },
         "required": [
@@ -20587,7 +20629,11 @@
           "createdAt",
           "tags",
           "viewCount",
-          "commentCount"
+          "commentCount",
+          "cohortId",
+          "cohortStartDate",
+          "cohortEndDate",
+          "isChallenge"
         ],
         "description": "我的實踐項目"
       },
@@ -37473,7 +37519,7 @@
         "tags": [
           "Challenge"
         ],
-        "summary": "探索共同挑戰列表（公開，列出已發佈且未結束的挑戰）",
+        "summary": "探索共同挑戰列表（公開，列出已發佈的挑戰，含已結束）",
         "responses": {
           "200": {
             "description": "挑戰列表",
@@ -62569,16 +62615,6 @@
                             "type": "integer",
                             "minimum": 0,
                             "description": "已加入的參與者人數（不含帶領人）"
-                          },
-                          "encourageCount": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "description": "需要鼓勵的參與者×實踐數（>3天未打卡）"
-                          },
-                          "celebrateCount": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "description": "值得慶祝的時刻數"
                           }
                         },
                         "required": [
@@ -62616,9 +62652,7 @@
                           "createdAt",
                           "updatedAt",
                           "programName",
-                          "joinedCount",
-                          "encourageCount",
-                          "celebrateCount"
+                          "joinedCount"
                         ]
                       },
                       "description": "The main response data"
@@ -66837,13 +66871,13 @@
           {
             "schema": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 100,
-              "description": "只看這個實踐（與儀表板一樣以實踐名稱分組）"
+              "pattern": "^(template|practice):\\d+$",
+              "description": "只看這個模板分組（取代舊 practiceTitle；與儀表板同一套分組）：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`",
+              "example": "template:12"
             },
             "required": false,
-            "description": "只看這個實踐（與儀表板一樣以實踐名稱分組）",
-            "name": "practiceTitle",
+            "description": "只看這個模板分組（取代舊 practiceTitle；與儀表板同一套分組）：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`",
+            "name": "practiceGroup",
             "in": "query"
           },
           {
@@ -66952,9 +66986,10 @@
                                 null
                               ]
                             },
-                            "practiceTitle": {
+                            "practiceGroup": {
                               "type": "string",
-                              "nullable": true
+                              "nullable": true,
+                              "description": "目前套用的模板分組（取代舊 practiceTitle）"
                             },
                             "q": {
                               "type": "string",
@@ -66966,7 +67001,7 @@
                           },
                           "required": [
                             "type",
-                            "practiceTitle",
+                            "practiceGroup",
                             "q",
                             "hasText"
                           ]
@@ -66976,15 +67011,54 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "key": {
+                                "type": "string",
+                                "pattern": "^(template|practice):\\d+$",
+                                "description": "分組鍵，傳回 practiceGroup 參數使用"
+                              },
+                              "templateId": {
+                                "type": "integer",
+                                "nullable": true,
+                                "description": "模板 id；無模板實踐為 null"
+                              },
+                              "practiceId": {
+                                "type": "integer",
+                                "nullable": true,
+                                "description": "無模板實踐的 practiceId；模板分組為 null"
+                              },
                               "title": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "顯示名稱（模板標題，無模板時為實踐標題）；可能同名，不可當唯一鍵"
+                              },
+                              "startDate": {
+                                "type": "string",
+                                "nullable": true,
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                "description": "組內實踐最早開始日（同名選項以期間辨識）"
+                              },
+                              "endDate": {
+                                "type": "string",
+                                "nullable": true,
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                "description": "組內實踐最晚結束日"
+                              },
+                              "practiceCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "組內學員實踐數"
                               }
                             },
                             "required": [
-                              "title"
+                              "key",
+                              "templateId",
+                              "practiceId",
+                              "title",
+                              "startDate",
+                              "endDate",
+                              "practiceCount"
                             ]
                           },
-                          "description": "實踐篩選選項（本場次實踐名稱）"
+                          "description": "模板分組篩選選項（與儀表板相同：以 templateId 分組，無模板以 practiceId；取代舊的 {title}）"
                         },
                         "stats": {
                           "type": "object",
@@ -67607,25 +67681,24 @@
           {
             "schema": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 100,
-              "description": "只看這個實踐（以實踐名稱分組）；不帶＝全部實踐",
-              "example": "每天寫下一件小事"
+              "pattern": "^(template|practice):\\d+$",
+              "description": "只看這個模板分組（取代舊的 practiceTitle；daodao#576 FR-027）。值取自回應 practices[].key：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`；同名不同模板是不同組。不帶＝全部實踐",
+              "example": "template:12"
             },
             "required": false,
-            "description": "只看這個實踐（以實踐名稱分組）；不帶＝全部實踐",
-            "name": "practiceTitle",
+            "description": "只看這個模板分組（取代舊的 practiceTitle；daodao#576 FR-027）。值取自回應 practices[].key：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`；同名不同模板是不同組。不帶＝全部實踐",
+            "name": "practiceGroup",
             "in": "query"
           },
           {
             "schema": {
               "type": "string",
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-              "description": "打卡日期範圍起（含），預設場次開始日",
-              "example": "2026-02-10"
+              "description": "手動篩選起日（含）。會與每個實踐自己的起訖取交集（不以場次起訖裁切）；不帶＝實踐預設區間的起日",
+              "example": "2026-10-26"
             },
             "required": false,
-            "description": "打卡日期範圍起（含），預設場次開始日",
+            "description": "手動篩選起日（含）。會與每個實踐自己的起訖取交集（不以場次起訖裁切）；不帶＝實踐預設區間的起日",
             "name": "from",
             "in": "query"
           },
@@ -67633,11 +67706,11 @@
             "schema": {
               "type": "string",
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-              "description": "打卡日期範圍迄（含），預設今天或場次結束日",
-              "example": "2026-03-11"
+              "description": "手動篩選迄日（含）。不帶＝實踐預設區間的迄日（已開始實踐為 min(今天, 結束日)）",
+              "example": "2026-11-26"
             },
             "required": false,
-            "description": "打卡日期範圍迄（含），預設今天或場次結束日",
+            "description": "手動篩選迄日（含）。不帶＝實踐預設區間的迄日（已開始實踐為 min(今天, 結束日)）",
             "name": "to",
             "in": "query"
           }
@@ -67674,44 +67747,88 @@
                             "to": {
                               "type": "string",
                               "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                            },
+                            "isDefault": {
+                              "type": "boolean",
+                              "description": "true＝沒有手動日期，使用實踐預設區間（FR-016）"
+                            },
+                            "notStarted": {
+                              "type": "boolean",
+                              "description": "true＝範圍內的實踐都尚未開始，from～to 為預定期間，畫面顯示「尚未開始」"
+                            },
+                            "timezone": {
+                              "type": "string",
+                              "description": "判斷「今天」與留言送出日所用的組織時區（預設 Asia/Taipei）"
                             }
                           },
                           "required": [
                             "from",
-                            "to"
-                          ]
+                            "to",
+                            "isDefault",
+                            "notStarted",
+                            "timezone"
+                          ],
+                          "description": "實際使用的區間：打卡以「所屬實踐起訖 ∩ 本區間」計入；留言以實際送出日（組織時區）落在本區間計入。保證 from ≤ to"
                         },
-                        "practiceTitle": {
+                        "practiceGroup": {
                           "type": "string",
                           "nullable": true,
-                          "description": "目前套用的實踐篩選；null＝全部實踐"
+                          "pattern": "^(template|practice):\\d+$",
+                          "description": "目前套用的模板分組；null＝全部實踐（取代舊的 practiceTitle）"
                         },
                         "practices": {
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
+                              "key": {
+                                "type": "string",
+                                "pattern": "^(template|practice):\\d+$",
+                                "description": "分組鍵，傳回 practiceGroup 參數使用"
+                              },
+                              "templateId": {
+                                "type": "integer",
+                                "nullable": true,
+                                "description": "模板 id；無模板實踐為 null"
+                              },
+                              "practiceId": {
+                                "type": "integer",
+                                "nullable": true,
+                                "description": "無模板實踐的 practiceId；模板分組為 null"
+                              },
                               "title": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "顯示名稱（模板標題，無模板時為實踐標題）；可能同名，不可當唯一鍵"
                               },
                               "startDate": {
                                 "type": "string",
                                 "nullable": true,
-                                "format": "date-time"
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                "description": "組內實踐最早開始日（同名選項以期間辨識）"
                               },
                               "endDate": {
                                 "type": "string",
                                 "nullable": true,
-                                "format": "date-time"
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                "description": "組內實踐最晚結束日"
+                              },
+                              "practiceCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "組內學員實踐數"
                               }
                             },
                             "required": [
+                              "key",
+                              "templateId",
+                              "practiceId",
                               "title",
                               "startDate",
-                              "endDate"
+                              "endDate",
+                              "practiceCount"
                             ]
                           },
-                          "description": "實踐篩選 chip 列（FR-DB-01）"
+                          "description": "模板分組篩選選項（以 templateId 分組，無模板以 practiceId；取代舊的 {title,startDate,endDate}）"
                         },
                         "kpi": {
                           "type": "object",
@@ -67724,12 +67841,12 @@
                             "activated": {
                               "type": "integer",
                               "minimum": 0,
-                              "description": "已開始：至少一則打卡的參與者數"
+                              "description": "已開始：在所屬實踐期間內至少一則打卡的參與者數（不受日期篩選影響）"
                             },
                             "activeThisWeek": {
                               "type": "integer",
                               "minimum": 0,
-                              "description": "持續行動中（本週）"
+                              "description": "持續行動中（本週，實踐期間內的打卡）"
                             }
                           },
                           "required": [
@@ -67741,25 +67858,37 @@
                         "checkins": {
                           "type": "integer",
                           "minimum": 0,
-                          "description": "範圍內打卡總數"
+                          "description": "區間內打卡總數（逐筆依所屬實踐起訖 ∩ 區間）"
                         },
                         "practiceOverview": {
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
+                              "key": {
+                                "type": "string",
+                                "pattern": "^(template|practice):\\d+$"
+                              },
+                              "templateId": {
+                                "type": "integer",
+                                "nullable": true
+                              },
+                              "practiceId": {
+                                "type": "integer",
+                                "nullable": true
+                              },
                               "title": {
                                 "type": "string"
                               },
                               "startDate": {
                                 "type": "string",
                                 "nullable": true,
-                                "format": "date-time"
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
                               },
                               "endDate": {
                                 "type": "string",
                                 "nullable": true,
-                                "format": "date-time"
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
                               },
                               "startedCount": {
                                 "type": "integer",
@@ -67781,6 +67910,9 @@
                               }
                             },
                             "required": [
+                              "key",
+                              "templateId",
+                              "practiceId",
                               "title",
                               "startDate",
                               "endDate",
@@ -67790,7 +67922,7 @@
                               "avgCheckinLength"
                             ]
                           },
-                          "description": "實踐總覽表（FR-DB-03），不受 practiceTitle 影響"
+                          "description": "實踐總覽表（每個模板分組一列，不受 practiceGroup 影響；日期改為 YYYY-MM-DD 字串）"
                         },
                         "heatmap": {
                           "type": "object",
@@ -67798,7 +67930,7 @@
                             "type": "integer",
                             "minimum": 0
                           },
-                          "description": "每日打卡數（FR-DB-04），key 為 YYYY-MM-DD"
+                          "description": "每日打卡數，key 為 checkin_date（YYYY-MM-DD）"
                         },
                         "tagDistribution": {
                           "type": "array",
@@ -67868,7 +68000,7 @@
                                   "count"
                                 ]
                               },
-                              "description": "近 14 天逐日打卡數"
+                              "description": "組織時區今天往前 14 天逐日打卡數（實踐期間內）"
                             },
                             "thisWeek": {
                               "type": "integer",
@@ -67895,13 +68027,28 @@
                             "type": "integer",
                             "minimum": 0
                           },
-                          "description": "24 小時制打卡時段（Asia/Taipei）"
+                          "description": "24 小時制打卡時段（組織時區）"
+                        },
+                        "dataIssues": {
+                          "type": "object",
+                          "properties": {
+                            "practicesWithoutValidPeriod": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer"
+                              },
+                              "description": "缺開始／結束日或起訖顛倒的實踐 id；屬資料錯誤，不計入任何依期間的統計（不套用場次日期）"
+                            }
+                          },
+                          "required": [
+                            "practicesWithoutValidPeriod"
+                          ]
                         }
                       },
                       "required": [
                         "computedAt",
                         "range",
-                        "practiceTitle",
+                        "practiceGroup",
                         "practices",
                         "kpi",
                         "checkins",
@@ -67910,7 +68057,8 @@
                         "tagDistribution",
                         "moodDistribution",
                         "trend",
-                        "hourHistogram"
+                        "hourHistogram",
+                        "dataIssues"
                       ],
                       "description": "The main response data"
                     },
@@ -68076,25 +68224,24 @@
           {
             "schema": {
               "type": "string",
-              "minLength": 1,
-              "maxLength": 100,
-              "description": "只看這個實踐（以實踐名稱分組）；不帶＝全部實踐",
-              "example": "每天寫下一件小事"
+              "pattern": "^(template|practice):\\d+$",
+              "description": "只看這個模板分組（取代舊的 practiceTitle；daodao#576 FR-027）。值取自回應 practices[].key：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`；同名不同模板是不同組。不帶＝全部實踐",
+              "example": "template:12"
             },
             "required": false,
-            "description": "只看這個實踐（以實踐名稱分組）；不帶＝全部實踐",
-            "name": "practiceTitle",
+            "description": "只看這個模板分組（取代舊的 practiceTitle；daodao#576 FR-027）。值取自回應 practices[].key：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`；同名不同模板是不同組。不帶＝全部實踐",
+            "name": "practiceGroup",
             "in": "query"
           },
           {
             "schema": {
               "type": "string",
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-              "description": "打卡日期範圍起（含），預設場次開始日",
-              "example": "2026-02-10"
+              "description": "手動篩選起日（含）。會與每個實踐自己的起訖取交集（不以場次起訖裁切）；不帶＝實踐預設區間的起日",
+              "example": "2026-10-26"
             },
             "required": false,
-            "description": "打卡日期範圍起（含），預設場次開始日",
+            "description": "手動篩選起日（含）。會與每個實踐自己的起訖取交集（不以場次起訖裁切）；不帶＝實踐預設區間的起日",
             "name": "from",
             "in": "query"
           },
@@ -68102,11 +68249,11 @@
             "schema": {
               "type": "string",
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
-              "description": "打卡日期範圍迄（含），預設今天或場次結束日",
-              "example": "2026-03-11"
+              "description": "手動篩選迄日（含）。不帶＝實踐預設區間的迄日（已開始實踐為 min(今天, 結束日)）",
+              "example": "2026-11-26"
             },
             "required": false,
-            "description": "打卡日期範圍迄（含），預設今天或場次結束日",
+            "description": "手動篩選迄日（含）。不帶＝實踐預設區間的迄日（已開始實踐為 min(今天, 結束日)）",
             "name": "to",
             "in": "query"
           },
@@ -68127,17 +68274,18 @@
               "type": "string",
               "enum": [
                 "nickname",
-                "startDate",
+                "firstCheckinDate",
                 "checkinCount",
-                "commentCount",
+                "receivedCommentCount",
+                "publishedCommentCount",
                 "viewCount",
                 "reactionCount"
               ],
               "default": "nickname",
-              "description": "排序欄位"
+              "description": "排序欄位。firstCheckinDate 取代舊的 startDate（語意為首次打卡日，不是實踐開始日）；receivedCommentCount 取代舊的 commentCount；null 一律排最後"
             },
             "required": false,
-            "description": "排序欄位",
+            "description": "排序欄位。firstCheckinDate 取代舊的 startDate（語意為首次打卡日，不是實踐開始日）；receivedCommentCount 取代舊的 commentCount；null 一律排最後",
             "name": "sort",
             "in": "query"
           },
@@ -68183,12 +68331,28 @@
                             "to": {
                               "type": "string",
                               "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                            },
+                            "isDefault": {
+                              "type": "boolean",
+                              "description": "true＝沒有手動日期，使用實踐預設區間（FR-016）"
+                            },
+                            "notStarted": {
+                              "type": "boolean",
+                              "description": "true＝範圍內的實踐都尚未開始，from～to 為預定期間，畫面顯示「尚未開始」"
+                            },
+                            "timezone": {
+                              "type": "string",
+                              "description": "判斷「今天」與留言送出日所用的組織時區（預設 Asia/Taipei）"
                             }
                           },
                           "required": [
                             "from",
-                            "to"
-                          ]
+                            "to",
+                            "isDefault",
+                            "notStarted",
+                            "timezone"
+                          ],
+                          "description": "實際使用的區間：打卡以「所屬實踐起訖 ∩ 本區間」計入；留言以實際送出日（組織時區）落在本區間計入。保證 from ≤ to"
                         },
                         "total": {
                           "type": "integer",
@@ -68208,26 +68372,40 @@
                               },
                               "email": {
                                 "type": "string",
-                                "nullable": true
+                                "nullable": true,
+                                "description": "場次名單 email（後端不串加入日期文字）"
                               },
                               "practiceId": {
                                 "type": "integer"
                               },
+                              "practiceGroup": {
+                                "type": "string",
+                                "pattern": "^(template|practice):\\d+$",
+                                "description": "此實踐所屬模板分組鍵"
+                              },
                               "practiceTitle": {
                                 "type": "string"
                               },
-                              "startDate": {
+                              "firstCheckinDate": {
                                 "type": "string",
                                 "nullable": true,
-                                "format": "date-time"
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                "description": "首次打卡日（取代舊 startDate）：該實踐完整歷史第一筆打卡的 checkin_date，不受日期篩選影響；未打卡為 null"
                               },
                               "checkinCount": {
                                 "type": "integer",
-                                "minimum": 0
+                                "minimum": 0,
+                                "description": "區間內打卡數（所屬實踐起訖 ∩ 區間）"
                               },
-                              "commentCount": {
+                              "receivedCommentCount": {
                                 "type": "integer",
-                                "minimum": 0
+                                "minimum": 0,
+                                "description": "收到留言（取代舊 commentCount）：此實踐下帶領人可見的實踐留言＋打卡留言＋回覆，含所有作者；依留言送出日套區間，送出時間未知者不計"
+                              },
+                              "publishedCommentCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "發表留言（以人計，同一人各列相同）：在本場次其他成員的實踐或打卡下發表的可見留言與回覆，不含自己實踐下的；依送出日套區間"
                               },
                               "viewCount": {
                                 "type": "integer",
@@ -68235,7 +68413,8 @@
                               },
                               "reactionCount": {
                                 "type": "integer",
-                                "minimum": 0
+                                "minimum": 0,
+                                "description": "區間內打卡收到的迴響數"
                               }
                             },
                             "required": [
@@ -68243,10 +68422,12 @@
                               "nickname",
                               "email",
                               "practiceId",
+                              "practiceGroup",
                               "practiceTitle",
-                              "startDate",
+                              "firstCheckinDate",
                               "checkinCount",
-                              "commentCount",
+                              "receivedCommentCount",
+                              "publishedCommentCount",
                               "viewCount",
                               "reactionCount"
                             ]
@@ -68422,7 +68603,7 @@
         ],
         "responses": {
           "200": {
-            "description": "需要鼓勵與值得慶祝",
+            "description": "參與者 × 實踐的焦點列：久未打卡或近期進展",
             "content": {
               "application/json": {
                 "schema": {
@@ -68438,7 +68619,17 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "needsEncouragement": {
+                        "evaluatedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "評估時間"
+                        },
+                        "timezone": {
+                          "type": "string",
+                          "description": "判斷實踐期間所用的組織時區",
+                          "example": "Asia/Taipei"
+                        },
+                        "items": {
                           "type": "array",
                           "items": {
                             "type": "object",
@@ -68456,33 +68647,86 @@
                               },
                               "practiceId": {
                                 "type": "integer",
-                                "description": "該參與者在本場次的實踐；點擊可開打卡紀錄抽屜"
+                                "description": "該參與者在本場次的實踐"
                               },
                               "practiceTitle": {
                                 "type": "string"
                               },
-                              "messageCount": {
+                              "templateId": {
                                 "type": "integer",
-                                "minimum": 0,
-                                "description": "帶領人已對此參與者送出的訊息數；0 顯示「尚未送出」"
+                                "nullable": true,
+                                "description": "實踐模板 id；自訂實踐為 null"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "enum": [
+                                  "no_recent_checkin",
+                                  "recent_progress"
+                                ],
+                                "description": "no_recent_checkin＝最後打卡距今超過 72 小時；recent_progress＝有近期進展事件"
                               },
                               "lastCheckinAt": {
                                 "type": "string",
-                                "format": "date-time"
+                                "format": "date-time",
+                                "description": "最後一筆打卡的建立時間"
                               },
                               "lastCheckinDate": {
                                 "type": "string",
                                 "format": "date-time",
-                                "description": "最後打卡日（checkin_date）"
+                                "description": "最後一筆打卡的打卡日（checkin_date）"
                               },
-                              "lastCheckinPreview": {
-                                "type": "string",
-                                "nullable": true
-                              },
-                              "interruptedDays": {
+                              "hoursSinceLastCheckin": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "description": "距離上次打卡的天數，純事實不帶警示"
+                                "description": "評估時間距最後打卡的整小時數（無條件捨去）"
+                              },
+                              "events": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "first_checkin",
+                                        "return_after_break",
+                                        "month_milestone"
+                                      ],
+                                      "description": "近期進展事件：首次打卡、間隔 72 小時以上後再打卡、首次打卡滿 720 小時且 24 小時內有打卡"
+                                    },
+                                    "checkinId": {
+                                      "type": "integer",
+                                      "description": "觸發事件的打卡 id"
+                                    },
+                                    "occurredAt": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "description": "觸發事件的打卡時間（created_at）"
+                                    },
+                                    "firstCheckinAt": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "description": "該實踐首次打卡時間"
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "checkinId",
+                                    "occurredAt",
+                                    "firstCheckinAt"
+                                  ]
+                                },
+                                "description": "recent_progress 的事件；no_recent_checkin 時為空陣列"
+                              },
+                              "defaultCheckinId": {
+                                "type": "integer",
+                                "nullable": true,
+                                "description": "預設留言目標打卡：最新事件，同時戳取 id 較大者；no_recent_checkin 為 null"
+                              },
+                              "commentCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "該參與者 × 該實踐全部可見留言數（與整合紀錄抽屜同一口徑）"
                               }
                             },
                             "required": [
@@ -68491,82 +68735,22 @@
                               "avatar",
                               "practiceId",
                               "practiceTitle",
-                              "messageCount",
+                              "templateId",
+                              "reason",
                               "lastCheckinAt",
                               "lastCheckinDate",
-                              "lastCheckinPreview",
-                              "interruptedDays"
-                            ]
-                          }
-                        },
-                        "celebrations": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "userId": {
-                                "type": "integer"
-                              },
-                              "nickname": {
-                                "type": "string",
-                                "nullable": true
-                              },
-                              "avatar": {
-                                "type": "string",
-                                "nullable": true
-                              },
-                              "practiceId": {
-                                "type": "integer",
-                                "description": "該參與者在本場次的實踐；點擊可開打卡紀錄抽屜"
-                              },
-                              "practiceTitle": {
-                                "type": "string"
-                              },
-                              "messageCount": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "description": "帶領人已對此參與者送出的訊息數；0 顯示「尚未送出」"
-                              },
-                              "moment": {
-                                "type": "string",
-                                "enum": [
-                                  "first_checkin",
-                                  "return_after_break",
-                                  "month_milestone"
-                                ]
-                              },
-                              "momentDescription": {
-                                "type": "string",
-                                "description": "值得慶祝的時刻文案"
-                              },
-                              "occurredAt": {
-                                "type": "string",
-                                "format": "date-time"
-                              },
-                              "firstCheckinAt": {
-                                "type": "string",
-                                "format": "date-time",
-                                "description": "首次打卡日"
-                              }
-                            },
-                            "required": [
-                              "userId",
-                              "nickname",
-                              "avatar",
-                              "practiceId",
-                              "practiceTitle",
-                              "messageCount",
-                              "moment",
-                              "momentDescription",
-                              "occurredAt",
-                              "firstCheckinAt"
+                              "hoursSinceLastCheckin",
+                              "events",
+                              "defaultCheckinId",
+                              "commentCount"
                             ]
                           }
                         }
                       },
                       "required": [
-                        "needsEncouragement",
-                        "celebrations"
+                        "evaluatedAt",
+                        "timezone",
+                        "items"
                       ],
                       "description": "The main response data"
                     },
@@ -68700,7 +68884,7 @@
         "tags": [
           "Lighthouse Focus"
         ],
-        "summary": "打卡紀錄抽屜：某參與者某實踐的所有打卡",
+        "summary": "打卡紀錄：某參與者某實踐的打卡（新到舊、分頁）",
         "security": [
           {
             "bearerAuth": []
@@ -68750,6 +68934,32 @@
             "description": "該參與者在本場次的 practices.id",
             "name": "practiceId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20,
+              "description": "每頁筆數（1～50）",
+              "example": 20
+            },
+            "required": false,
+            "description": "每頁筆數（1～50）",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "上一頁回傳的 nextCursor（不透明字串）"
+            },
+            "required": false,
+            "description": "上一頁回傳的 nextCursor（不透明字串）",
+            "name": "cursor",
+            "in": "query"
           }
         ],
         "responses": {
@@ -68841,11 +69051,16 @@
                                 "type": "string",
                                 "format": "date-time"
                               },
-                              "mood": {
+                              "createdAt": {
+                                "type": "string",
+                                "nullable": true,
+                                "format": "date-time"
+                              },
+                              "note": {
                                 "type": "string",
                                 "nullable": true
                               },
-                              "note": {
+                              "mood": {
                                 "type": "string",
                                 "nullable": true
                               },
@@ -68854,29 +69069,30 @@
                                 "items": {
                                   "type": "string"
                                 }
-                              },
-                              "createdAt": {
-                                "type": "string",
-                                "nullable": true,
-                                "format": "date-time"
                               }
                             },
                             "required": [
                               "id",
                               "checkinDate",
-                              "mood",
+                              "createdAt",
                               "note",
-                              "imageUrls",
-                              "createdAt"
+                              "mood",
+                              "imageUrls"
                             ]
                           }
+                        },
+                        "nextCursor": {
+                          "type": "string",
+                          "nullable": true,
+                          "description": "下一頁游標；沒有更多時為 null"
                         }
                       },
                       "required": [
                         "participant",
                         "practice",
                         "total",
-                        "items"
+                        "items",
+                        "nextCursor"
                       ],
                       "description": "The main response data"
                     },
@@ -68996,6 +69212,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
           },
@@ -69013,7 +69232,7 @@
         "tags": [
           "Lighthouse Focus"
         ],
-        "summary": "訊息紀錄：帶領人與某參與者的往來",
+        "summary": "整合留言紀錄：某參與者某實踐全部可見留言",
         "security": [
           {
             "bearerAuth": []
@@ -69051,11 +69270,24 @@
             "description": "參與者 users.id",
             "name": "userId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "description": "只取此實踐的整合留言紀錄（必填，不同實踐互不混入）",
+              "example": 31
+            },
+            "required": true,
+            "description": "只取此實踐的整合留言紀錄（必填，不同實踐互不混入）",
+            "name": "practiceId",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "訊息紀錄",
+            "description": "整合留言紀錄",
             "content": {
               "application/json": {
                 "schema": {
@@ -69092,6 +69324,9 @@
                             "avatar"
                           ]
                         },
+                        "practiceId": {
+                          "type": "integer"
+                        },
                         "total": {
                           "type": "integer",
                           "minimum": 0
@@ -69102,14 +69337,42 @@
                             "type": "object",
                             "properties": {
                               "id": {
-                                "type": "integer"
+                                "type": "string",
+                                "description": "整合紀錄識別：'c:<commentId>' 或 'm:<messageId>'",
+                                "example": "c:123"
                               },
-                              "cohortId": {
-                                "type": "integer"
-                              },
-                              "recipientUserId": {
+                              "commentId": {
                                 "type": "integer",
                                 "nullable": true
+                              },
+                              "messageId": {
+                                "type": "integer",
+                                "nullable": true
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "practice",
+                                  "checkin",
+                                  "lighthouse"
+                                ],
+                                "description": "入口來源：實踐留言、打卡留言或由燈塔送出（與作者身分無關）"
+                              },
+                              "practiceId": {
+                                "type": "integer"
+                              },
+                              "checkinId": {
+                                "type": "integer",
+                                "nullable": true,
+                                "description": "打卡留言的目標打卡；實踐留言為 null"
+                              },
+                              "parentId": {
+                                "type": "integer",
+                                "nullable": true,
+                                "description": "回覆的父留言 commentId"
+                              },
+                              "body": {
+                                "type": "string"
                               },
                               "senderUserId": {
                                 "type": "integer",
@@ -69119,53 +69382,47 @@
                                 "type": "string",
                                 "nullable": true
                               },
-                              "practiceId": {
-                                "type": "integer",
-                                "nullable": true
-                              },
-                              "practiceTitle": {
-                                "type": "string",
-                                "nullable": true
-                              },
-                              "templateId": {
-                                "type": "integer",
-                                "nullable": true
-                              },
-                              "category": {
-                                "type": "string",
-                                "enum": [
-                                  "encourage",
-                                  "celebrate"
-                                ],
-                                "description": "encourage 鼓勵、celebrate 慶祝",
-                                "example": "encourage"
-                              },
-                              "body": {
-                                "type": "string"
-                              },
                               "sentAt": {
                                 "type": "string",
-                                "format": "date-time"
+                                "nullable": true,
+                                "format": "date-time",
+                                "description": "送出時間；缺資料時為 null（不捏造）"
+                              },
+                              "authorRole": {
+                                "type": "string",
+                                "enum": [
+                                  "coach",
+                                  "participant",
+                                  "unknown"
+                                ],
+                                "description": "留言當時作者身分；舊資料未記錄為 unknown"
+                              },
+                              "targetAvailable": {
+                                "type": "boolean",
+                                "description": "目標打卡已刪除時為 false（仍保留 checkinId）"
                               }
                             },
                             "required": [
                               "id",
-                              "cohortId",
-                              "recipientUserId",
+                              "commentId",
+                              "messageId",
+                              "source",
+                              "practiceId",
+                              "checkinId",
+                              "parentId",
+                              "body",
                               "senderUserId",
                               "senderNickname",
-                              "practiceId",
-                              "practiceTitle",
-                              "templateId",
-                              "category",
-                              "body",
-                              "sentAt"
+                              "sentAt",
+                              "authorRole",
+                              "targetAvailable"
                             ]
                           }
                         }
                       },
                       "required": [
                         "participant",
+                        "practiceId",
                         "total",
                         "items"
                       ],
@@ -69302,7 +69559,7 @@
         "tags": [
           "Lighthouse Focus"
         ],
-        "summary": "送出鼓勵／慶祝訊息給參與者",
+        "summary": "帶領人留言給參與者的實踐或其中一筆打卡",
         "security": [
           {
             "bearerAuth": []
@@ -69348,48 +69605,46 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "category": {
-                    "type": "string",
-                    "enum": [
-                      "encourage",
-                      "celebrate"
-                    ],
-                    "description": "encourage 鼓勵、celebrate 慶祝",
-                    "example": "encourage"
+                  "practiceId": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "exclusiveMinimum": true,
+                    "description": "留言目標實踐（該參與者在本場次的實踐）",
+                    "example": 31
+                  },
+                  "checkinId": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "exclusiveMinimum": true,
+                    "description": "指定留言在此打卡；不帶則留言在實踐。打卡不屬於該實踐時回 404，不會降級成實踐留言",
+                    "example": 9
                   },
                   "body": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 2000,
-                    "description": "訊息內容",
+                    "maxLength": 5000,
+                    "description": "留言內容（去除首尾空白後 1～5000 字）",
                     "example": "看到你這週又回來打卡了，真好。"
                   },
-                  "practiceId": {
-                    "type": "integer",
-                    "nullable": true,
-                    "minimum": 0,
-                    "exclusiveMinimum": true,
-                    "description": "訊息來源列對應的實踐；可不帶"
-                  },
-                  "templateId": {
-                    "type": "integer",
-                    "nullable": true,
-                    "minimum": 0,
-                    "exclusiveMinimum": true,
-                    "description": "若由範本帶入，記錄範本 id"
+                  "submissionId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "前端每次邏輯提交產生的 UUID；同一 submissionId 重送同內容回同一結果（200），內容不同回 409",
+                    "example": "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
                   }
                 },
                 "required": [
-                  "category",
-                  "body"
+                  "practiceId",
+                  "body",
+                  "submissionId"
                 ]
               }
             }
           }
         },
         "responses": {
-          "201": {
-            "description": "訊息已送出",
+          "200": {
+            "description": "同 submissionId 重送，回傳既有結果（不重發通知）",
             "content": {
               "application/json": {
                 "schema": {
@@ -69406,14 +69661,42 @@
                       "type": "object",
                       "properties": {
                         "id": {
-                          "type": "integer"
+                          "type": "string",
+                          "description": "整合紀錄識別：'c:<commentId>' 或 'm:<messageId>'",
+                          "example": "c:123"
                         },
-                        "cohortId": {
-                          "type": "integer"
-                        },
-                        "recipientUserId": {
+                        "commentId": {
                           "type": "integer",
                           "nullable": true
+                        },
+                        "messageId": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "practice",
+                            "checkin",
+                            "lighthouse"
+                          ],
+                          "description": "入口來源：實踐留言、打卡留言或由燈塔送出（與作者身分無關）"
+                        },
+                        "practiceId": {
+                          "type": "integer"
+                        },
+                        "checkinId": {
+                          "type": "integer",
+                          "nullable": true,
+                          "description": "打卡留言的目標打卡；實踐留言為 null"
+                        },
+                        "parentId": {
+                          "type": "integer",
+                          "nullable": true,
+                          "description": "回覆的父留言 commentId"
+                        },
+                        "body": {
+                          "type": "string"
                         },
                         "senderUserId": {
                           "type": "integer",
@@ -69423,47 +69706,40 @@
                           "type": "string",
                           "nullable": true
                         },
-                        "practiceId": {
-                          "type": "integer",
-                          "nullable": true
-                        },
-                        "practiceTitle": {
-                          "type": "string",
-                          "nullable": true
-                        },
-                        "templateId": {
-                          "type": "integer",
-                          "nullable": true
-                        },
-                        "category": {
-                          "type": "string",
-                          "enum": [
-                            "encourage",
-                            "celebrate"
-                          ],
-                          "description": "encourage 鼓勵、celebrate 慶祝",
-                          "example": "encourage"
-                        },
-                        "body": {
-                          "type": "string"
-                        },
                         "sentAt": {
                           "type": "string",
-                          "format": "date-time"
+                          "nullable": true,
+                          "format": "date-time",
+                          "description": "送出時間；缺資料時為 null（不捏造）"
+                        },
+                        "authorRole": {
+                          "type": "string",
+                          "enum": [
+                            "coach",
+                            "participant",
+                            "unknown"
+                          ],
+                          "description": "留言當時作者身分；舊資料未記錄為 unknown"
+                        },
+                        "targetAvailable": {
+                          "type": "boolean",
+                          "description": "目標打卡已刪除時為 false（仍保留 checkinId）"
                         }
                       },
                       "required": [
                         "id",
-                        "cohortId",
-                        "recipientUserId",
+                        "commentId",
+                        "messageId",
+                        "source",
+                        "practiceId",
+                        "checkinId",
+                        "parentId",
+                        "body",
                         "senderUserId",
                         "senderNickname",
-                        "practiceId",
-                        "practiceTitle",
-                        "templateId",
-                        "category",
-                        "body",
-                        "sentAt"
+                        "sentAt",
+                        "authorRole",
+                        "targetAvailable"
                       ],
                       "description": "The main response data"
                     },
@@ -69583,314 +69859,8 @@
               }
             }
           },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenError"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFoundError"
-          }
-        }
-      }
-    },
-    "/api/v1/lighthouse/organizations/{organizationId}/message-templates": {
-      "get": {
-        "tags": [
-          "Lighthouse Focus"
-        ],
-        "summary": "取得組織的訊息範本",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "exclusiveMinimum": true,
-              "example": 1
-            },
-            "required": true,
-            "name": "organizationId",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "encourage",
-                "celebrate"
-              ],
-              "description": "encourage 鼓勵、celebrate 慶祝",
-              "example": "encourage"
-            },
-            "required": false,
-            "description": "encourage 鼓勵、celebrate 慶祝",
-            "name": "category",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "範本列表",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "success": {
-                      "type": "boolean",
-                      "enum": [
-                        true
-                      ],
-                      "description": "Indicates successful API response"
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "integer"
-                          },
-                          "organizationId": {
-                            "type": "integer"
-                          },
-                          "createdBy": {
-                            "type": "integer",
-                            "nullable": true
-                          },
-                          "category": {
-                            "type": "string",
-                            "enum": [
-                              "encourage",
-                              "celebrate"
-                            ],
-                            "description": "encourage 鼓勵、celebrate 慶祝",
-                            "example": "encourage"
-                          },
-                          "title": {
-                            "type": "string"
-                          },
-                          "body": {
-                            "type": "string"
-                          },
-                          "createdAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "updatedAt": {
-                            "type": "string",
-                            "nullable": true,
-                            "format": "date-time"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "organizationId",
-                          "createdBy",
-                          "category",
-                          "title",
-                          "body",
-                          "createdAt",
-                          "updatedAt"
-                        ]
-                      },
-                      "description": "The main response data"
-                    },
-                    "timestamp": {
-                      "type": "string",
-                      "format": "date-time",
-                      "description": "ISO 8601 timestamp of the response"
-                    },
-                    "meta": {
-                      "type": "object",
-                      "properties": {
-                        "searchQuery": {
-                          "type": "string",
-                          "description": "Search query used for filtering results"
-                        },
-                        "searchTime": {
-                          "type": "number",
-                          "minimum": 0,
-                          "description": "Time taken to execute the search query in milliseconds"
-                        },
-                        "filters": {
-                          "type": "object",
-                          "additionalProperties": {
-                            "nullable": true
-                          },
-                          "description": "Applied filters for the request"
-                        },
-                        "categoryCounts": {
-                          "type": "object",
-                          "additionalProperties": {
-                            "type": "integer",
-                            "minimum": 0
-                          },
-                          "description": "Count of items per category"
-                        },
-                        "aggregateData": {
-                          "type": "object",
-                          "additionalProperties": {
-                            "nullable": true
-                          },
-                          "description": "Aggregated statistical data"
-                        },
-                        "requestId": {
-                          "type": "string",
-                          "description": "Unique identifier for request tracking"
-                        },
-                        "cacheHit": {
-                          "type": "boolean",
-                          "description": "Whether the response was served from cache"
-                        },
-                        "processingTime": {
-                          "type": "number",
-                          "minimum": 0,
-                          "description": "Total processing time in milliseconds"
-                        }
-                      },
-                      "additionalProperties": {
-                        "nullable": true
-                      },
-                      "description": "Optional metadata about the response",
-                      "examples": [
-                        {
-                          "searchQuery": "JavaScript教程",
-                          "searchTime": 45,
-                          "cacheHit": false,
-                          "processingTime": 123.5,
-                          "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
-                        },
-                        {
-                          "categoryCounts": {
-                            "前端開發": 25,
-                            "後端開發": 18,
-                            "資料科學": 12
-                          },
-                          "filters": {
-                            "difficulty": "intermediate",
-                            "language": "zh-TW"
-                          }
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "success",
-                    "data",
-                    "timestamp"
-                  ],
-                  "description": "Standard success response format",
-                  "examples": [
-                    {
-                      "success": true,
-                      "data": {
-                        "id": 123,
-                        "_id": "550e8400-e29b-41d4-a716-446655440000",
-                        "name": "JavaScript 基礎教程",
-                        "description": "從零開始學習 JavaScript 程式設計",
-                        "status": "published"
-                      },
-                      "timestamp": "2024-01-15T10:30:00.000Z"
-                    },
-                    {
-                      "success": true,
-                      "data": {
-                        "userId": 456,
-                        "username": "john_doe",
-                        "email": "john@example.com",
-                        "role": "student"
-                      },
-                      "timestamp": "2024-01-15T10:30:00.000Z",
-                      "meta": {
-                        "cacheHit": true,
-                        "processingTime": 23.1
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenError"
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "Lighthouse Focus"
-        ],
-        "summary": "存成訊息範本",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "exclusiveMinimum": true,
-              "example": 1
-            },
-            "required": true,
-            "name": "organizationId",
-            "in": "path"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "enum": [
-                      "encourage",
-                      "celebrate"
-                    ],
-                    "description": "encourage 鼓勵、celebrate 慶祝",
-                    "example": "encourage"
-                  },
-                  "title": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100,
-                    "description": "範本名稱（下拉選單顯示）",
-                    "example": "節奏很穩"
-                  },
-                  "body": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2000,
-                    "description": "範本內容",
-                    "example": "看到你連續打卡一週了，節奏抓得很穩，繼續加油！"
-                  }
-                },
-                "required": [
-                  "category",
-                  "title",
-                  "body"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
           "201": {
-            "description": "範本已建立",
+            "description": "留言已建立",
             "content": {
               "application/json": {
                 "schema": {
@@ -69907,49 +69877,85 @@
                       "type": "object",
                       "properties": {
                         "id": {
-                          "type": "integer"
+                          "type": "string",
+                          "description": "整合紀錄識別：'c:<commentId>' 或 'm:<messageId>'",
+                          "example": "c:123"
                         },
-                        "organizationId": {
-                          "type": "integer"
-                        },
-                        "createdBy": {
+                        "commentId": {
                           "type": "integer",
                           "nullable": true
                         },
-                        "category": {
+                        "messageId": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "source": {
                           "type": "string",
                           "enum": [
-                            "encourage",
-                            "celebrate"
+                            "practice",
+                            "checkin",
+                            "lighthouse"
                           ],
-                          "description": "encourage 鼓勵、celebrate 慶祝",
-                          "example": "encourage"
+                          "description": "入口來源：實踐留言、打卡留言或由燈塔送出（與作者身分無關）"
                         },
-                        "title": {
-                          "type": "string"
+                        "practiceId": {
+                          "type": "integer"
+                        },
+                        "checkinId": {
+                          "type": "integer",
+                          "nullable": true,
+                          "description": "打卡留言的目標打卡；實踐留言為 null"
+                        },
+                        "parentId": {
+                          "type": "integer",
+                          "nullable": true,
+                          "description": "回覆的父留言 commentId"
                         },
                         "body": {
                           "type": "string"
                         },
-                        "createdAt": {
-                          "type": "string",
-                          "format": "date-time"
+                        "senderUserId": {
+                          "type": "integer",
+                          "nullable": true
                         },
-                        "updatedAt": {
+                        "senderNickname": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "sentAt": {
                           "type": "string",
                           "nullable": true,
-                          "format": "date-time"
+                          "format": "date-time",
+                          "description": "送出時間；缺資料時為 null（不捏造）"
+                        },
+                        "authorRole": {
+                          "type": "string",
+                          "enum": [
+                            "coach",
+                            "participant",
+                            "unknown"
+                          ],
+                          "description": "留言當時作者身分；舊資料未記錄為 unknown"
+                        },
+                        "targetAvailable": {
+                          "type": "boolean",
+                          "description": "目標打卡已刪除時為 false（仍保留 checkinId）"
                         }
                       },
                       "required": [
                         "id",
-                        "organizationId",
-                        "createdBy",
-                        "category",
-                        "title",
+                        "commentId",
+                        "messageId",
+                        "source",
+                        "practiceId",
+                        "checkinId",
+                        "parentId",
                         "body",
-                        "createdAt",
-                        "updatedAt"
+                        "senderUserId",
+                        "senderNickname",
+                        "sentAt",
+                        "authorRole",
+                        "targetAvailable"
                       ],
                       "description": "The main response data"
                     },
@@ -70074,55 +70080,12 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
-          }
-        }
-      }
-    },
-    "/api/v1/lighthouse/organizations/{organizationId}/message-templates/{templateId}": {
-      "delete": {
-        "tags": [
-          "Lighthouse Focus"
-        ],
-        "summary": "刪除訊息範本（軟刪）",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "exclusiveMinimum": true
-            },
-            "required": true,
-            "name": "organizationId",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "integer",
-              "minimum": 0,
-              "exclusiveMinimum": true
-            },
-            "required": true,
-            "name": "templateId",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "範本已刪除"
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenError"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
           }
         }
       }
@@ -70452,11 +70415,13 @@
                             },
                             "checkins": {
                               "type": "integer",
-                              "minimum": 0
+                              "minimum": 0,
+                              "description": "各實踐期間內的打卡總數（不以場次起訖裁切）"
                             },
                             "comments": {
                               "type": "integer",
-                              "minimum": 0
+                              "minimum": 0,
+                              "description": "場次留言總數：帶領人可見的實踐留言＋打卡留言＋回覆，按留言本體去重（不是收到＋發表相加）"
                             }
                           },
                           "required": [
@@ -70696,8 +70661,35 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "key": {
+                                "type": "string",
+                                "pattern": "^(template|practice):\\d+$",
+                                "description": "模板分組鍵：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`（與儀表板 practiceGroup 相同）"
+                              },
+                              "templateId": {
+                                "type": "integer",
+                                "nullable": true
+                              },
+                              "practiceId": {
+                                "type": "integer",
+                                "nullable": true,
+                                "description": "無模板實踐的 id；模板分組為 null"
+                              },
                               "title": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "顯示名稱；同名不同模板是不同列，不可當唯一鍵"
+                              },
+                              "startDate": {
+                                "type": "string",
+                                "nullable": true,
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                "description": "組內實踐最早開始日（辨識同名用）"
+                              },
+                              "endDate": {
+                                "type": "string",
+                                "nullable": true,
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                                "description": "組內實踐最晚結束日"
                               },
                               "participants": {
                                 "type": "integer",
@@ -70716,16 +70708,22 @@
                               },
                               "checkins": {
                                 "type": "integer",
-                                "minimum": 0
+                                "minimum": 0,
+                                "description": "組內各實踐期間內的打卡數（不以場次起訖裁切）"
                               },
                               "comments": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "description": "留言與回應"
+                                "description": "組內實踐收到的可見留言與回覆（實踐留言＋打卡留言，完整歷史）"
                               }
                             },
                             "required": [
+                              "key",
+                              "templateId",
+                              "practiceId",
                               "title",
+                              "startDate",
+                              "endDate",
                               "participants",
                               "started",
                               "completed",
@@ -70753,40 +70751,44 @@
                               "practiceId": {
                                 "type": "integer"
                               },
+                              "practiceGroup": {
+                                "type": "string",
+                                "pattern": "^(template|practice):\\d+$",
+                                "description": "模板分組鍵：`template:<templateId>` 或無模板實踐的 `practice:<practiceId>`（與儀表板 practiceGroup 相同）"
+                              },
                               "practiceTitle": {
                                 "type": "string"
                               },
                               "practiceStatus": {
                                 "type": "string"
                               },
-                              "completedCount": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "description": "已完成的打卡次數"
-                              },
-                              "targetCount": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "description": "目標打卡次數：ceil(天數 / 7 × 每週最少次數)；無設定時 0"
-                              },
                               "progressPercentage": {
-                                "type": "integer",
+                                "type": "number",
                                 "minimum": 0,
-                                "description": "完成率（practices.progress_percentage，可超過 100）"
+                                "description": "實踐進度：與實踐詳情頁同一來源（practices.progress_percentage，NULL 時 20），不四捨五入、可超過 100（上限 999）；顯示端 Math.round、圖形封頂 100%。不是 checkinCount ÷ minimumTargetCount（daodao#576 FR-019，取代舊的整數值）",
+                                "example": 66.67
                               },
                               "checkinCount": {
                                 "type": "integer",
-                                "minimum": 0
+                                "minimum": 0,
+                                "description": "已打卡次數：該實踐全部打卡筆數（與詳情頁 checkInCount 同計次，同日多筆各算一次）"
                               },
-                              "responseCount": {
+                              "minimumTargetCount": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "description": "這位參與者打卡收到的留言與回應數"
+                                "exclusiveMinimum": true,
+                                "description": "最低目標次數：沿用共用最低目標算法 ceil(天數 / 7 × 每週最低頻率)，至少 1（取代舊 targetCount；舊 completedCount 移除）",
+                                "example": 16
+                              },
+                              "receivedCommentCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "收到留言（取代舊 responseCount）：此實踐下帶領人可見的實踐留言＋打卡留言＋回覆，含所有作者，完整歷史"
                               },
                               "publishedCommentCount": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "description": "這位參與者在本場次其他成員打卡下發佈的留言數（以人計，同一人各實踐列相同）"
+                                "description": "發表留言（以人計，同一人各實踐列相同）：在本場次其他成員的實踐或打卡下發表的可見留言與回覆，不含自己實踐下的"
                               },
                               "lastActivityAt": {
                                 "type": "string",
@@ -70800,13 +70802,13 @@
                               "nickname",
                               "avatar",
                               "practiceId",
+                              "practiceGroup",
                               "practiceTitle",
                               "practiceStatus",
-                              "completedCount",
-                              "targetCount",
                               "progressPercentage",
                               "checkinCount",
-                              "responseCount",
+                              "minimumTargetCount",
+                              "receivedCommentCount",
                               "publishedCommentCount",
                               "lastActivityAt"
                             ]
@@ -71789,14 +71791,21 @@
                                 "items": {
                                   "type": "object",
                                   "properties": {
+                                    "practiceGroup": {
+                                      "type": "string",
+                                      "pattern": "^(template|practice):\\d+$",
+                                      "description": "模板分組鍵（與儀表板／成果相同）：`template:<templateId>` 或 `practice:<practiceId>`"
+                                    },
                                     "title": {
-                                      "type": "string"
+                                      "type": "string",
+                                      "description": "顯示名稱：模板標題優先（原為實踐自己的標題）"
                                     },
                                     "checkinSummary": {
                                       "type": "array",
                                       "items": {
                                         "type": "string"
-                                      }
+                                      },
+                                      "description": "所屬實踐期間內最近 10 則打卡筆記"
                                     },
                                     "reflectionExcerpt": {
                                       "type": "string",
@@ -71804,6 +71813,7 @@
                                     }
                                   },
                                   "required": [
+                                    "practiceGroup",
                                     "title",
                                     "checkinSummary",
                                     "reflectionExcerpt"
@@ -78797,6 +78807,15 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "expectedOutcome": {
+                    "type": "string",
+                    "nullable": true,
+                    "description": "期待實踐後的收獲，留白或 null 即清除"
+                  },
+                  "expectedOutcomeShared": {
+                    "type": "boolean",
+                    "description": "與期待文字一併儲存，是否向可查看實踐的人分享"
+                  },
                   "title": {
                     "type": "string",
                     "minLength": 1,

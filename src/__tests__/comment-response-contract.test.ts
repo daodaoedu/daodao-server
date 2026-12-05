@@ -25,6 +25,7 @@ const mockComment = {
   createdAt: new Date('2024-06-01T10:00:00Z'),
   updatedAt: new Date('2024-06-01T10:00:00Z'),
   parent_id: null,
+  authorRole: 'participant',
   user: mockCommentUser,
   replies: []
 };

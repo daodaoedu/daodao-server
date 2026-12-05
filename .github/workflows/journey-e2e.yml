@@ -27,7 +27,7 @@
         "caller_sha": "${{ github.event.pull_request.head.sha }}",
         "base_sha": "${{ github.event.pull_request.base.sha }}",
         "mode": "local",
-        "revisions": "${{ vars.JOURNEY_REVISIONS || '{}' }}"
+        "revisions": "{\"daodao-storage\":\"ba2337fc619eff657e92c4af97f69d5468edbacb\",\"daodao-f2e\":\"ec7331fae9abfcf72944b863d1bb323953630948\"}"
       },
       "secrets": {
         "CROSS_REPO_TOKEN": "${{ secrets.JOURNEY_CROSS_REPO_TOKEN }}"

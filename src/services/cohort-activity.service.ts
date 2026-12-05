@@ -1,5 +1,6 @@
 import { Prisma } from '../../generated/prisma';
 import { ForbiddenError, NotFoundError } from '../middleware/error.middleware';
+import { dateColumnDay, practiceGroupOptions } from '../utils/cohort-practice-stats';
 import type { ActivityType, CohortActivityDetail, CohortActivityItem, CohortActivityQuery, CohortActivityResponse, RhythmEventType } from '../validators/cohort-activity.validators';
 import { APP_TIMEZONE } from './cohort-run-state';
 import { prisma } from './database/prisma.service';
@@ -63,16 +64,19 @@ const assertCohort = async (programId: number, cohortId: number, actorId: number
  * 三類事件的 UNION CTE。每段輸出同一組欄位：
  * type, id(text), occurred_at, user_id, nickname, avatar, practice_id, practice_title, summary, has_text, detail, meta(jsonb)
  */
-const eventsCte = (cohortId: number, practiceTitle: string | null, now: Date): Prisma.Sql => {
-  const practiceFilter = practiceTitle === null ? Prisma.empty : Prisma.sql`AND COALESCE(pt.title, p.title) = ${practiceTitle}`;
+const eventsCte = (cohortId: number, practiceGroup: string | null, now: Date): Prisma.Sql => {
+  // FR-027：以模板識別分組（與 utils/cohort-practice-stats.practiceGroupKey 相同規則），不以標題字串比對
+  const practiceFilter = practiceGroup === null ? Prisma.empty : Prisma.sql`AND (CASE WHEN p.template_id IS NOT NULL THEN 'template:' || p.template_id ELSE 'practice:' || p.id END) = ${practiceGroup}`;
   return Prisma.sql`
     scoped_practices AS (
-      SELECT p.id, p.user_id, COALESCE(pt.title, p.title) AS title
+      SELECT p.id, p.user_id, COALESCE(pt.title, p.title) AS title, p.start_date, p.end_date
       FROM practices p LEFT JOIN practice_templates pt ON pt.id = p.template_id
       WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL ${practiceFilter}
     ),
     checkin_rows AS (
       SELECT pc.id, pc.practice_id, sp.user_id, sp.title, pc.created_at, pc.note, pc.mood, pc.image_urls,
+             -- FR-015：打卡事件只計所屬實踐期間內的打卡（缺起訖屬資料錯誤，不計）
+             (sp.start_date IS NOT NULL AND sp.end_date IS NOT NULL AND pc.checkin_date BETWEEN sp.start_date AND sp.end_date) AS in_period,
              LAG(pc.created_at) OVER (PARTITION BY pc.practice_id ORDER BY pc.created_at, pc.id) AS previous_at,
              COUNT(*) OVER (PARTITION BY pc.practice_id) AS total_count,
              MIN(pc.created_at) OVER (PARTITION BY pc.practice_id) AS first_at,
@@ -87,7 +91,7 @@ const eventsCte = (cohortId: number, practiceTitle: string | null, now: Date): P
              NULLIF(BTRIM(cr.note), '') AS summary, (NULLIF(BTRIM(cr.note), '') IS NOT NULL) AS has_text, cr.note AS detail,
              jsonb_build_object('mood', cr.mood, 'imageCount', COALESCE(array_length(cr.image_urls, 1), 0),
                'commentCount', (SELECT COUNT(*) FROM comments c WHERE c.target_type = 'checkin' AND c.target_id = cr.id)) AS meta
-      FROM checkin_rows cr
+      FROM checkin_rows cr WHERE cr.in_period
       UNION ALL
       -- 留言與回應（打卡底下的 comments；parent_id 有值＝回應）
       SELECT 'comment', c.id::text, c.created_at, c.user_id, cr.practice_id, cr.title,
@@ -181,7 +185,7 @@ const matchesKeyword = (item: CohortActivityItem, keyword: string): boolean => {
 const list = async (programId: number, cohortId: number, actorId: number, query: CohortActivityQuery, now = new Date()): Promise<CohortActivityResponse> => {
   const { timezone } = await assertCohort(programId, cohortId, actorId);
   const range = resolveRange(query, timezone, now);
-  const practiceTitle = query.practiceTitle ?? null;
+  const practiceGroup = query.practiceGroup ?? null;
   const type = query.type ?? null;
   const keyword = query.q?.trim().toLowerCase() || null;
   const rangeWhere = Prisma.sql`
@@ -193,18 +197,21 @@ const list = async (programId: number, cohortId: number, actorId: number, query:
   `;
   const [rows, practiceRows] = await Promise.all([
     prisma.$queryRaw<Row[]>(Prisma.sql`
-      WITH ${eventsCte(cohortId, practiceTitle, now)}
+      WITH ${eventsCte(cohortId, practiceGroup, now)}
       SELECT e.* FROM enriched e
       WHERE ${rangeWhere}
       ORDER BY e.occurred_at DESC, e.type, e.id DESC
     `),
-    prisma.$queryRaw<Array<{ title: string }>>(Prisma.sql`
-      SELECT COALESCE(pt.title, p.title) AS title
-      FROM practices p LEFT JOIN practice_templates pt ON pt.id = p.template_id
-      WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
-      GROUP BY 1 ORDER BY MIN(p.created_at), 1
-    `)
+    prisma.practices.findMany({
+      where: { cohort_id: cohortId, deleted_at: null },
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+      select: { id: true, user_id: true, template_id: true, title: true, start_date: true, end_date: true, practice_templates: { select: { title: true } } }
+    })
   ]);
+  const practiceOptions = practiceGroupOptions(practiceRows.map(row => ({
+    id: row.id, userId: row.user_id, templateId: row.template_id, title: row.practice_templates?.title ?? row.title,
+    startDate: dateColumnDay(row.start_date), endDate: dateColumnDay(row.end_date)
+  })));
   // 關鍵字比對牽涉後端組出來的文案（心情、類型），在應用層做；一場次 7 天的動態量在千筆等級，可承受
   const all = rows.map(toItem).filter(item => (keyword === null ? true : matchesKeyword(item, keyword)));
   const stats = {
@@ -215,8 +222,8 @@ const list = async (programId: number, cohortId: number, actorId: number, query:
   };
   return {
     range: { from: range.from, to: range.to, min: range.min, max: range.max, timezone },
-    filters: { type, practiceTitle, q: query.q?.trim() || null, hasText: query.hasText },
-    practices: practiceRows.map(row => ({ title: row.title })),
+    filters: { type, practiceGroup, q: query.q?.trim() || null, hasText: query.hasText },
+    practices: practiceOptions,
     stats,
     total: all.length,
     items: all.slice(query.offset, query.offset + query.limit)
