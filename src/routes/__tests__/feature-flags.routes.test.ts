@@ -26,8 +26,8 @@ app.use(express.json()); app.use(cookieParser());
 app.use('/api/v1/feature-flags', publicFeatureFlagsRouter);
 app.use('/api/v1/admin/feature-flags', adminFeatureFlagsRouter);
 app.use(globalErrorHandler);
-const configuration = { name: 'Timeline', description: '', stage: 'alpha' as const, organizationIds: [9] };
-const saved = { key: 'homeTimeline', ...configuration, updatedAt: new Date().toISOString() };
+const configuration = { expectedRevision: 1, name: 'Timeline', description: '', stage: 'alpha' as const, organizationIds: [9] };
+const saved = { revision: 1, owner: null, reviewDate: null, key: 'homeTimeline', name: configuration.name, description: configuration.description, organizationIds: configuration.organizationIds, stage: configuration.stage, updatedAt: new Date().toISOString() };
 const token = (id: number, isTemp = false): string => jwt.sign({ id, isTemp }, process.env.JWT_SECRET ?? 'test-secret-key-for-testing');
 describe('feature registry API access, identity and cache contract', () => {
   beforeEach(() => {
@@ -111,7 +111,8 @@ describe('feature registry API access, identity and cache contract', () => {
   });
   it('validates full configuration even for admins', async () => {
     jest.mocked(permissionService.isAdmin).mockResolvedValue(true);
-    for (const body of [{ enabled: true }, { ...configuration, stage: 'alpha', organizationIds: [] }, { ...configuration, actor: 99 }]) {
+    const { expectedRevision: _revision, ...legacy } = configuration;
+    for (const body of [legacy, { ...configuration, reviewDate: '2026-02-29' }, { enabled: true }, { ...configuration, stage: 'alpha', organizationIds: [] }, { ...configuration, actor: 99 }]) {
       await request(app).patch('/api/v1/admin/feature-flags/homeTimeline').set('Authorization', 'Bearer admin').send(body).expect(400);
     }
     expect(updateFeatureFlag).not.toHaveBeenCalled();
@@ -121,6 +122,8 @@ describe('feature registry API access, identity and cache contract', () => {
     const response = await request(app).patch('/api/v1/admin/feature-flags/homeTimeline').set('Authorization', 'Bearer admin').send(configuration).expect(200);
     expect(response.body.data).toEqual(saved);
     expect(updateFeatureFlag).toHaveBeenCalledWith('homeTimeline', configuration, expect.objectContaining({ adminId: 7 }));
+    jest.mocked(updateFeatureFlag).mockRejectedValueOnce(new ConflictError('stale revision'));
+    await request(app).patch('/api/v1/admin/feature-flags/homeTimeline').set('Authorization', 'Bearer admin').send(configuration).expect(409);
     jest.mocked(updateFeatureFlag).mockRejectedValue(new NotFoundError('unknown'));
     await request(app).patch('/api/v1/admin/feature-flags/unknown').set('Authorization', 'Bearer admin').send(configuration).expect(404);
   });

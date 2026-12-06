@@ -48354,6 +48354,28 @@
                             "type": "string",
                             "format": "date-time",
                             "description": "最後更新時間"
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 2147483647,
+                            "description": "設定版本；儲存時必須符合讀取版本",
+                            "example": 1
+                          },
+                          "owner": {
+                            "type": "string",
+                            "nullable": true,
+                            "maxLength": 100,
+                            "description": "功能負責人或團隊，僅供管理提醒",
+                            "example": "產品團隊"
+                          },
+                          "reviewDate": {
+                            "type": "string",
+                            "nullable": true,
+                            "format": "date",
+                            "description": "複查日期 YYYY-MM-DD，僅提醒，不自動關閉",
+                            "example": "2028-02-29"
                           }
                         },
                         "required": [
@@ -48361,6 +48383,9 @@
                           "name",
                           "description",
                           "stage",
+                          "revision",
+                          "owner",
+                          "reviewDate",
                           "organizationIds",
                           "updatedAt"
                         ]
@@ -48526,6 +48551,20 @@
                     "maxLength": 500,
                     "description": "用途與接入說明",
                     "example": "控制首頁時間軸"
+                  },
+                  "owner": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 100,
+                    "description": "功能負責人或團隊，僅供管理提醒",
+                    "example": "產品團隊"
+                  },
+                  "reviewDate": {
+                    "type": "string",
+                    "nullable": true,
+                    "format": "date",
+                    "description": "複查日期 YYYY-MM-DD，僅提醒，不自動關閉",
+                    "example": "2028-02-29"
                   }
                 },
                 "required": [
@@ -48598,6 +48637,28 @@
                           "type": "string",
                           "format": "date-time",
                           "description": "最後更新時間"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true,
+                          "maximum": 2147483647,
+                          "description": "設定版本；儲存時必須符合讀取版本",
+                          "example": 1
+                        },
+                        "owner": {
+                          "type": "string",
+                          "nullable": true,
+                          "maxLength": 100,
+                          "description": "功能負責人或團隊，僅供管理提醒",
+                          "example": "產品團隊"
+                        },
+                        "reviewDate": {
+                          "type": "string",
+                          "nullable": true,
+                          "format": "date",
+                          "description": "複查日期 YYYY-MM-DD，僅提醒，不自動關閉",
+                          "example": "2028-02-29"
                         }
                       },
                       "required": [
@@ -48605,6 +48666,9 @@
                         "name",
                         "description",
                         "stage",
+                        "revision",
+                        "owner",
+                        "reviewDate",
                         "organizationIds",
                         "updatedAt"
                       ],
@@ -48809,11 +48873,34 @@
                     "example": [
                       9
                     ]
+                  },
+                  "owner": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 100,
+                    "description": "功能負責人或團隊，僅供管理提醒",
+                    "example": "產品團隊"
+                  },
+                  "reviewDate": {
+                    "type": "string",
+                    "nullable": true,
+                    "format": "date",
+                    "description": "複查日期 YYYY-MM-DD，僅提醒，不自動關閉",
+                    "example": "2028-02-29"
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "exclusiveMinimum": true,
+                    "maximum": 2147483647,
+                    "description": "設定版本；儲存時必須符合讀取版本",
+                    "example": 1
                   }
                 },
                 "required": [
                   "name",
                   "description",
+                  "expectedRevision",
                   "stage",
                   "organizationIds"
                 ],
@@ -48882,6 +48969,28 @@
                           "type": "string",
                           "format": "date-time",
                           "description": "最後更新時間"
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true,
+                          "maximum": 2147483647,
+                          "description": "設定版本；儲存時必須符合讀取版本",
+                          "example": 1
+                        },
+                        "owner": {
+                          "type": "string",
+                          "nullable": true,
+                          "maxLength": 100,
+                          "description": "功能負責人或團隊，僅供管理提醒",
+                          "example": "產品團隊"
+                        },
+                        "reviewDate": {
+                          "type": "string",
+                          "nullable": true,
+                          "format": "date",
+                          "description": "複查日期 YYYY-MM-DD，僅提醒，不自動關閉",
+                          "example": "2028-02-29"
                         }
                       },
                       "required": [
@@ -48889,6 +48998,9 @@
                         "name",
                         "description",
                         "stage",
+                        "revision",
+                        "owner",
+                        "reviewDate",
                         "organizationIds",
                         "updatedAt"
                       ],
@@ -49011,7 +49123,7 @@
             }
           },
           "400": {
-            "description": "設定或組織無效"
+            "description": "設定、組織或預期版本無效"
           },
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
@@ -49021,6 +49133,9 @@
           },
           "404": {
             "description": "功能未註冊"
+          },
+          "409": {
+            "description": "設定已更新，請重新載入版本後再儲存"
           }
         }
       }

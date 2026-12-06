@@ -1,5 +1,7 @@
 /** Opt-in PostgreSQL coverage in a dedicated local-only schema. */
 import { Client } from 'pg';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 jest.mock('../database/prisma.service', () => {
   const { PrismaClient } = jest.requireActual('../../../generated/prisma');
   const url = new URL(process.env.FEATURE_FLAGS_TEST_DATABASE_URL ?? 'postgresql://unused:unused@127.0.0.1:1/unused');
@@ -13,7 +15,7 @@ import type { UpdateFeatureFlagInput } from '../../validators/feature-flags.vali
 const localDatabase = process.env.FEATURE_FLAGS_TEST_DATABASE_URL;
 const localSuite = localDatabase ? describe : describe.skip;
 const actor = { adminId: 7, ipAddress: '127.0.0.1', userAgent: 'feature-v2-test' };
-const config = (stage: UpdateFeatureFlagInput['stage'], organizationIds: number[] = []): UpdateFeatureFlagInput => ({ name: 'Feature', description: 'Description', stage, organizationIds });
+const config = (stage: UpdateFeatureFlagInput['stage'], organizationIds: number[] = []): UpdateFeatureFlagInput => ({ expectedRevision: 1, name: 'Feature', description: 'Description', stage, organizationIds });
 localSuite('feature registry PostgreSQL release and transaction contract', () => {
   let client: Client;
   beforeAll(async () => {
@@ -26,6 +28,14 @@ localSuite('feature registry PostgreSQL release and transaction contract', () =>
       CREATE TABLE feature_flags (key varchar(64) PRIMARY KEY, name varchar(100) NOT NULL, description varchar(500) NOT NULL DEFAULT '', stage varchar(16) NOT NULL DEFAULT 'off' CHECK(stage IN ('off','alpha','beta','ga')), updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP);
       CREATE TABLE feature_flag_organizations (feature_key varchar(64) REFERENCES feature_flags(key) ON DELETE CASCADE, organization_id integer REFERENCES organization(id) ON DELETE CASCADE, PRIMARY KEY(feature_key,organization_id));
       CREATE TABLE audit_logs (id serial PRIMARY KEY, admin_id integer NOT NULL CHECK (admin_id > 0), action_type text NOT NULL, target_resource text NOT NULL, target_id text, old_value jsonb, new_value jsonb, ip_address inet, user_agent text);`);
+    await client.query("INSERT INTO feature_flags (key,name) VALUES ('legacyFlag','Existing flag')");
+    // CI checks out its immutable storage pin under _storage; local runs must select their storage root explicitly.
+    const storageRoot = process.env.FEATURE_FLAGS_TEST_STORAGE_ROOT ?? resolve(__dirname, '../../../_storage');
+    const migration = readFileSync(resolve(storageRoot, 'migrate/sql/112_feature_flag_revision_stewardship.sql'), 'utf8');
+    await client.query(migration);
+    await client.query(migration); // The additive migration is safe to rerun.
+    expect((await client.query("SELECT revision, owner, review_date FROM feature_flags WHERE key='legacyFlag'")).rows).toEqual([{ revision: 1, owner: null, review_date: null }]);
+    await expect(client.query("UPDATE feature_flags SET revision=0 WHERE key='legacyFlag'")).rejects.toMatchObject({ code: '23514' });
   });
   beforeEach(async () => {
     await client.query(`TRUNCATE feature_flag_organizations, feature_flags, audit_logs, organization_members, organization, users RESTART IDENTITY CASCADE;
@@ -72,7 +82,7 @@ localSuite('feature registry PostgreSQL release and transaction contract', () =>
     ];
     for (const [user, org, expected] of cases) expect(await getPublicFeatureFlags(user, org)).toEqual({ featureOne: expected });
     // Adding another allowlisted organization still requires membership in that selected organization.
-    await updateFeatureFlag('featureOne', config('alpha', [10, 20]), actor);
+    await updateFeatureFlag('featureOne', { ...config('alpha', [10, 20]), expectedRevision: 2 }, actor);
     expect(await getPublicFeatureFlags(3, 20)).toEqual({ featureOne: true });
     expect(await getPublicFeatureFlags(1, 20)).toEqual({ featureOne: false });
     expect(await getPublicFeatureFlags(3)).toEqual({ featureOne: false });
@@ -105,17 +115,38 @@ localSuite('feature registry PostgreSQL release and transaction contract', () =>
     const audit = (await client.query('SELECT * FROM audit_logs ORDER BY id DESC LIMIT 1')).rows[0];
     expect(audit.admin_id).toBe(7); expect(audit.old_value).toMatchObject({ stage: 'off', organizationIds: [] });
     expect(audit.new_value).toEqual(changed);
-    await expect(updateFeatureFlag('featureOne', { ...config('ga', [30]), name: 'Will rollback' }, { adminId: -1 })).rejects.toThrow();
+    await expect(updateFeatureFlag('featureOne', { ...config('ga', [30]), expectedRevision: changed.revision, name: 'Will rollback', owner: 'Must rollback', reviewDate: '2028-02-29' }, { adminId: -1 })).rejects.toThrow();
     expect(await listFeatureFlags()).toEqual([changed]);
     await expect(createFeatureFlag({ key: 'rollbackCreate', name: 'Rollback', description: '' }, { adminId: -1 })).rejects.toThrow();
     expect(await listFeatureFlags()).toEqual([changed]);
   });
-  it('serializes concurrent full configuration writes into an accurate committed audit chain', async () => {
-    await Promise.all([config('alpha', [10]), config('beta', [20]), config('ga', [10, 20]), config('off')].map(input => updateFeatureFlag('featureOne', input, actor)));
-    const { rows } = await client.query("SELECT old_value, new_value FROM audit_logs WHERE action_type='feature_flag.update' ORDER BY id");
-    expect(rows).toHaveLength(4);
-    let previous = (await client.query("SELECT new_value FROM audit_logs WHERE action_type='feature_flag.create'")).rows[0].new_value;
-    for (const row of rows) { expect(row.old_value).toEqual(previous); previous = row.new_value; }
-    expect(await listFeatureFlags()).toEqual([previous]);
+  it('allows exactly one concurrent revision writer with no stale metadata, roster or audit effects', async () => {
+    const results = await Promise.allSettled([
+      { ...config('alpha', [10]), name: 'Writer A', owner: '團隊 A', reviewDate: '2028-02-29' },
+      { ...config('ga', [20]), name: 'Writer B', owner: 'Team B', reviewDate: '2027-01-01' }
+    ].map(input => updateFeatureFlag('featureOne', input, actor)));
+    const successes = results.filter(result => result.status === 'fulfilled');
+    const failures = results.filter(result => result.status === 'rejected');
+    expect(successes).toHaveLength(1); expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ reason: { statusCode: 409 } });
+    const winner = successes[0].status === 'fulfilled' ? successes[0].value : undefined;
+    expect(winner).toMatchObject({ revision: 2 });
+    expect(await listFeatureFlags()).toEqual([winner]);
+    const { rows } = await client.query("SELECT old_value, new_value FROM audit_logs WHERE action_type='feature_flag.update'");
+    expect(rows).toHaveLength(1); expect(rows[0].new_value).toEqual(winner); expect(rows[0].old_value.revision).toBe(1);
+    const before = await listFeatureFlags();
+    await expect(updateFeatureFlag('featureOne', { ...config('off'), name: 'Stale', owner: null, reviewDate: null }, actor)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await listFeatureFlags()).toEqual(before);
+    expect((await client.query('SELECT count(*) FROM audit_logs')).rows[0].count).toBe('2');
+  });
+  it('preserves omitted stewardship and clears explicit null in the audited transaction', async () => {
+    const created = await createFeatureFlag({ key: 'ownedFeature', name: 'Owned', description: '', owner: '組織 A', reviewDate: '2028-02-29' }, actor);
+    expect(created).toMatchObject({ revision: 1, owner: '組織 A', reviewDate: '2028-02-29' });
+    const kept = await updateFeatureFlag('ownedFeature', config('beta'), actor);
+    expect(kept).toMatchObject({ revision: 2, owner: '組織 A', reviewDate: '2028-02-29' });
+    const cleared = await updateFeatureFlag('ownedFeature', { ...config('ga'), expectedRevision: 2, owner: null, reviewDate: null }, actor);
+    expect(cleared).toMatchObject({ revision: 3, owner: null, reviewDate: null });
+    const last = (await client.query('SELECT new_value FROM audit_logs ORDER BY id DESC LIMIT 1')).rows[0];
+    expect(last.new_value).toEqual(cleared);
   });
 });
