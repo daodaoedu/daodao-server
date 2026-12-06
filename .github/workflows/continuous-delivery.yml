@@ -12,8 +12,9 @@ concurrency:
 
 # ===== 觸發條件設定 =====
 # 1. push 事件：當代碼推送到 main 或 dev 分支時自動觸發
-#    - main 分支：部署到生產環境
+#    - main 分支：部署到生產環境（取代舊的 production 分支；image tag／服務／環境沿用 production）
 #    - dev 分支：部署到開發環境
+#    - production 分支已凍結作回復參考，push 不再觸發本 workflow
 # 2. workflow_dispatch：提供手動觸發選項
 #    - force_deploy：允許跳過 CI 檢查直接部署（緊急修復時使用）
 # =======================
@@ -21,7 +22,6 @@ on:
   push:
     branches:
       - main
-      - production
       - dev
   # 手動觸發部署
   workflow_dispatch:
@@ -110,7 +110,8 @@ jobs:
 
       # ===== 環境變數設定 =====
       # 根據分支決定部署環境：
-      # - main 分支 → prod 環境
+      # - main 分支 → production image tag（production_app、.env.prod、GitHub environment production，
+      #   與過去 production 分支完全相同；舊的 prod tag／prod_app 不再由任何分支產生）
       # - 其他分支 → dev 環境
       # 設定的變數：
       # - IMAGE_TAG：Docker 映像標籤
@@ -122,11 +123,6 @@ jobs:
         id: meta
         run: |
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            echo "IMAGE_TAG=prod" >> $GITHUB_ENV
-            echo "NODE_ENV=prod" >> $GITHUB_ENV
-            echo "CACHE_TAG=prod" >> $GITHUB_ENV
-            echo "image-tag=prod" >> $GITHUB_OUTPUT
-          elif [ "${{ github.ref }}" = "refs/heads/production" ]; then
             echo "IMAGE_TAG=production" >> $GITHUB_ENV
             echo "NODE_ENV=prod" >> $GITHUB_ENV
             echo "CACHE_TAG=production" >> $GITHUB_ENV
