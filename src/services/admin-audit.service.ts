@@ -1,6 +1,16 @@
 import { Prisma } from '../../generated/prisma'
 import { prisma } from './database/prisma.service'
+import { InternalServerError } from '../middleware/error.middleware'
 import type { AuditLogEntry, AuditLogFilters, ComplianceHoldInput, DataRetentionPolicy } from '../types/admin-audit.types'
+
+/** Preserve the public numeric contract without silently rounding PostgreSQL bigint values. */
+function toSafeAuditInteger(value: bigint): number {
+  const result = Number(value)
+  if (!Number.isSafeInteger(result)) {
+    throw new InternalServerError('稽核資料超出可安全傳輸的整數範圍')
+  }
+  return result
+}
 
 const listAuditLogs = async (filters: AuditLogFilters): Promise<{ items: AuditLogEntry[]; total: number }> => {
   const conditions: Prisma.Sql[] = [Prisma.sql`1=1`]
@@ -21,7 +31,7 @@ const listAuditLogs = async (filters: AuditLogFilters): Promise<{ items: AuditLo
   )
 
   const rows = await prisma.$queryRaw<Array<{
-    id: number; admin_id: number; admin_name: string | null;
+    id: bigint; admin_id: number; admin_name: string | null;
     action_type: string; target_resource: string; target_id: string | null;
     old_value: Record<string, unknown> | null; new_value: Record<string, unknown> | null; ip_address: string | null;
     user_agent: string | null; created_at: Date;
@@ -35,9 +45,9 @@ const listAuditLogs = async (filters: AuditLogFilters): Promise<{ items: AuditLo
   )
 
   return {
-    total: Number(countResult?.count ?? 0),
+    total: toSafeAuditInteger(countResult?.count ?? 0n),
     items: rows.map(r => ({
-      id: r.id,
+      id: toSafeAuditInteger(r.id),
       adminId: r.admin_id,
       adminName: r.admin_name,
       actionType: r.action_type,
