@@ -111,7 +111,8 @@ jobs:
       - name: Set environment variables
         run: |
           if [ "${{ inputs.branch }}" = "main" ]; then
-            echo "IMAGE_TAG=prod" >> $GITHUB_ENV
+            # main 是正式分支，沿用 CD 的 production image tag（不是舊的 prod）
+            echo "IMAGE_TAG=production" >> $GITHUB_ENV
             echo "NODE_ENV=prod" >> $GITHUB_ENV
           else
             echo "IMAGE_TAG=dev" >> $GITHUB_ENV
