@@ -18,8 +18,8 @@ const app = express();
 app.use(express.json());
 app.use('/api/v1/admin/feature-flags', adminFeatureFlagsRouter);
 app.use(globalErrorHandler);
-const configuration = { name: 'Timeline', description: '', stage: 'off', organizationIds: [] };
-const saved = { key: 'homeTimeline', ...configuration, stage: 'off' as const, updatedAt: '2026-12-05T00:00:00.000Z' };
+const configuration = { expectedRevision: 1, name: 'Timeline', description: '', stage: 'off', organizationIds: [] };
+const saved = { revision: 1, owner: null, reviewDate: null, key: 'homeTimeline', name: configuration.name, description: configuration.description, organizationIds: configuration.organizationIds, stage: 'off' as const, updatedAt: '2026-12-05T00:00:00.000Z' };
 const token = (isTemp = false): string => jwt.sign(
   { id: 7, isTemp, is_active: true }, process.env.JWT_SECRET ?? 'test-secret-key-for-testing'
 );

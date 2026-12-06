@@ -3,7 +3,7 @@ import { prisma } from './database/prisma.service';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../middleware/error.middleware';
 import type { AdminFeatureFlag, CreateFeatureFlagInput, UpdateFeatureFlagInput } from '../validators/feature-flags.validator';
 
-type FlagRow = { key: string; name: string; description: string; stage: AdminFeatureFlag['stage']; organization_ids: number[]; updated_at: Date };
+type FlagRow = { key: string; name: string; description: string; stage: AdminFeatureFlag['stage']; organization_ids: number[]; updated_at: Date; revision: number; owner: string | null; review_date: Date | null };
 type AuditActor = { adminId: number; ipAddress?: string; userAgent?: string };
 type Reader = Pick<Prisma.TransactionClient, '$queryRaw'>;
 
@@ -16,6 +16,7 @@ export async function assertFeatureFlagAdminAccountActive(userId: number): Promi
 /** Map database metadata to the administrative API contract. */
 const asFlag = (row: FlagRow): AdminFeatureFlag => ({
   key: row.key, name: row.name, description: row.description, stage: row.stage,
+  revision: row.revision, owner: row.owner, reviewDate: row.review_date?.toISOString().slice(0, 10) ?? null,
   organizationIds: row.organization_ids, updatedAt: row.updated_at.toISOString()
 });
 /** Read registry metadata and sorted per-feature organization lists. */
@@ -56,7 +57,7 @@ async function audit(tx: Prisma.TransactionClient, action: string, key: string, 
 export async function createFeatureFlag(input: CreateFeatureFlagInput, actor: AuditActor): Promise<AdminFeatureFlag> {
   return prisma.$transaction(async tx => {
     const inserted = await tx.$queryRaw<Array<{ key: string }>>`
-      INSERT INTO feature_flags (key, name, description, stage) VALUES (${input.key}, ${input.name}, ${input.description}, 'off')
+      INSERT INTO feature_flags (key, name, description, stage, owner, review_date) VALUES (${input.key}, ${input.name}, ${input.description}, 'off', ${input.owner ?? null}, ${input.reviewDate ?? null}::date)
       ON CONFLICT (key) DO NOTHING RETURNING key
     `;
     if (!inserted.length) throw new ConflictError('功能識別碼已存在');
@@ -71,6 +72,7 @@ export async function updateFeatureFlag(key: string, input: UpdateFeatureFlagInp
     const locked = await tx.$queryRaw<Array<{ key: string }>>`SELECT key FROM feature_flags WHERE key = ${key} FOR UPDATE`;
     if (!locked.length) throw new NotFoundError('找不到功能');
     const [before] = await readFlags(tx, key);
+    if (before.revision !== input.expectedRevision) throw new ConflictError('設定已由其他管理員更新，請重新載入後再儲存');
     if (input.organizationIds.length) {
       const organizations = await tx.$queryRaw<Array<{ id: number; status: string }>>(Prisma.sql`
         SELECT id, status FROM organization WHERE id IN (${Prisma.join(input.organizationIds)}) FOR SHARE
@@ -78,7 +80,7 @@ export async function updateFeatureFlag(key: string, input: UpdateFeatureFlagInp
       if (organizations.length !== input.organizationIds.length) throw new BadRequestError('組織不存在');
       if (input.stage === 'alpha' && organizations.some(org => org.status !== 'active')) throw new BadRequestError('Alpha組織必須啟用');
     }
-    await tx.$executeRaw`UPDATE feature_flags SET name = ${input.name}, description = ${input.description}, stage = ${input.stage}, updated_at = clock_timestamp() WHERE key = ${key}`;
+    await tx.$executeRaw`UPDATE feature_flags SET name = ${input.name}, description = ${input.description}, stage = ${input.stage}, owner = ${input.owner === undefined ? before.owner : input.owner}, review_date = ${input.reviewDate === undefined ? before.reviewDate : input.reviewDate}::date, revision = revision + 1, updated_at = clock_timestamp() WHERE key = ${key}`;
     await tx.$executeRaw`DELETE FROM feature_flag_organizations WHERE feature_key = ${key}`;
     if (input.organizationIds.length) {
       await tx.$executeRaw(Prisma.sql`INSERT INTO feature_flag_organizations (feature_key, organization_id) VALUES ${Prisma.join(input.organizationIds.map(id => Prisma.sql`(${key}, ${id})`))}`);

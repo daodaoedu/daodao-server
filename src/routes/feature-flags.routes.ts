@@ -50,5 +50,5 @@ registry.registerPath({
   method: 'patch', path: '/api/v1/admin/feature-flags/{key}', tags: ['Admin Feature flags'],
   summary: '更新完整功能設定與Alpha名單並稽核', security: [{ bearerAuth: [] }],
   request: { params: featureFlagParamsSchema, body: { required: true, content: { 'application/json': { schema: updateFeatureFlagSchema } } } },
-  responses: { 200: { description: '已更新', content: { 'application/json': { schema: apiSuccessResponseSchema(adminFeatureFlagSchema) } } }, 400: { description: '設定或組織無效' }, 404: { description: '功能未註冊' }, ...errors }
+  responses: { 200: { description: '已更新', content: { 'application/json': { schema: apiSuccessResponseSchema(adminFeatureFlagSchema) } } }, 400: { description: '設定、組織或預期版本無效' }, 409: { description: '設定已更新，請重新載入版本後再儲存' }, 404: { description: '功能未註冊' }, ...errors }
 });

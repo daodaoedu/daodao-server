@@ -33020,11 +33020,33 @@ paths:
                           type: string
                           format: date-time
                           description: 最後更新時間
+                        revision:
+                          type: integer
+                          minimum: 0
+                          exclusiveMinimum: true
+                          maximum: 2147483647
+                          description: 設定版本；儲存時必須符合讀取版本
+                          example: 1
+                        owner:
+                          type: string
+                          nullable: true
+                          maxLength: 100
+                          description: 功能負責人或團隊，僅供管理提醒
+                          example: 產品團隊
+                        reviewDate:
+                          type: string
+                          nullable: true
+                          format: date
+                          description: 複查日期 YYYY-MM-DD，僅提醒，不自動關閉
+                          example: '2028-02-29'
                       required:
                         - key
                         - name
                         - description
                         - stage
+                        - revision
+                        - owner
+                        - reviewDate
                         - organizationIds
                         - updatedAt
                     description: The main response data
@@ -33071,7 +33093,19 @@ paths:
                     additionalProperties:
                       nullable: true
                     description: Optional metadata about the response
-                    examples: *ref_17
+                    examples:
+                      - searchQuery: JavaScript教程
+                        searchTime: 45
+                        cacheHit: false
+                        processingTime: 123.5
+                        requestId: req-123e4567-e89b-12d3-a456-426614174000
+                      - categoryCounts:
+                          前端開發: 25
+                          後端開發: 18
+                          資料科學: 12
+                        filters:
+                          difficulty: intermediate
+                          language: zh-TW
                 required:
                   - success
                   - data
@@ -33096,9 +33130,9 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': &ref_68
+        '401':
           $ref: '#/components/responses/UnauthorizedError'
-        '403': &ref_69
+        '403':
           $ref: '#/components/responses/ForbiddenError'
     post:
       tags:
@@ -33129,6 +33163,18 @@ paths:
                   maxLength: 500
                   description: 用途與接入說明
                   example: 控制首頁時間軸
+                owner:
+                  type: string
+                  nullable: true
+                  maxLength: 100
+                  description: 功能負責人或團隊，僅供管理提醒
+                  example: 產品團隊
+                reviewDate:
+                  type: string
+                  nullable: true
+                  format: date
+                  description: 複查日期 YYYY-MM-DD，僅提醒，不自動關閉
+                  example: '2028-02-29'
               required:
                 - key
                 - name
@@ -33185,11 +33231,33 @@ paths:
                         type: string
                         format: date-time
                         description: 最後更新時間
+                      revision:
+                        type: integer
+                        minimum: 0
+                        exclusiveMinimum: true
+                        maximum: 2147483647
+                        description: 設定版本；儲存時必須符合讀取版本
+                        example: 1
+                      owner:
+                        type: string
+                        nullable: true
+                        maxLength: 100
+                        description: 功能負責人或團隊，僅供管理提醒
+                        example: 產品團隊
+                      reviewDate:
+                        type: string
+                        nullable: true
+                        format: date
+                        description: 複查日期 YYYY-MM-DD，僅提醒，不自動關閉
+                        example: '2028-02-29'
                     required:
                       - key
                       - name
                       - description
                       - stage
+                      - revision
+                      - owner
+                      - reviewDate
                       - organizationIds
                       - updatedAt
                     description: The main response data
@@ -33236,7 +33304,19 @@ paths:
                     additionalProperties:
                       nullable: true
                     description: Optional metadata about the response
-                    examples: *ref_17
+                    examples:
+                      - searchQuery: JavaScript教程
+                        searchTime: 45
+                        cacheHit: false
+                        processingTime: 123.5
+                        requestId: req-123e4567-e89b-12d3-a456-426614174000
+                      - categoryCounts:
+                          前端開發: 25
+                          後端開發: 18
+                          資料科學: 12
+                        filters:
+                          difficulty: intermediate
+                          language: zh-TW
                 required:
                   - success
                   - data
@@ -33263,8 +33343,10 @@ paths:
                       processingTime: 23.1
         '400':
           description: 功能格式無效
-        '401': *ref_68
-        '403': *ref_69
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '409':
           description: 功能key已存在
   /api/v1/admin/feature-flags/{key}:
@@ -33321,9 +33403,29 @@ paths:
                   description: Alpha組織名單；其他階段保留但不影響全域判定
                   example:
                     - 9
+                owner:
+                  type: string
+                  nullable: true
+                  maxLength: 100
+                  description: 功能負責人或團隊，僅供管理提醒
+                  example: 產品團隊
+                reviewDate:
+                  type: string
+                  nullable: true
+                  format: date
+                  description: 複查日期 YYYY-MM-DD，僅提醒，不自動關閉
+                  example: '2028-02-29'
+                expectedRevision:
+                  type: integer
+                  minimum: 0
+                  exclusiveMinimum: true
+                  maximum: 2147483647
+                  description: 設定版本；儲存時必須符合讀取版本
+                  example: 1
               required:
                 - name
                 - description
+                - expectedRevision
                 - stage
                 - organizationIds
               additionalProperties: false
@@ -33378,11 +33480,33 @@ paths:
                         type: string
                         format: date-time
                         description: 最後更新時間
+                      revision:
+                        type: integer
+                        minimum: 0
+                        exclusiveMinimum: true
+                        maximum: 2147483647
+                        description: 設定版本；儲存時必須符合讀取版本
+                        example: 1
+                      owner:
+                        type: string
+                        nullable: true
+                        maxLength: 100
+                        description: 功能負責人或團隊，僅供管理提醒
+                        example: 產品團隊
+                      reviewDate:
+                        type: string
+                        nullable: true
+                        format: date
+                        description: 複查日期 YYYY-MM-DD，僅提醒，不自動關閉
+                        example: '2028-02-29'
                     required:
                       - key
                       - name
                       - description
                       - stage
+                      - revision
+                      - owner
+                      - reviewDate
                       - organizationIds
                       - updatedAt
                     description: The main response data
@@ -33429,7 +33553,19 @@ paths:
                     additionalProperties:
                       nullable: true
                     description: Optional metadata about the response
-                    examples: *ref_17
+                    examples:
+                      - searchQuery: JavaScript教程
+                        searchTime: 45
+                        cacheHit: false
+                        processingTime: 123.5
+                        requestId: req-123e4567-e89b-12d3-a456-426614174000
+                      - categoryCounts:
+                          前端開發: 25
+                          後端開發: 18
+                          資料科學: 12
+                        filters:
+                          difficulty: intermediate
+                          language: zh-TW
                 required:
                   - success
                   - data
@@ -33455,11 +33591,15 @@ paths:
                       cacheHit: true
                       processingTime: 23.1
         '400':
-          description: 設定或組織無效
-        '401': *ref_68
-        '403': *ref_69
+          description: 設定、組織或預期版本無效
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
         '404':
           description: 功能未註冊
+        '409':
+          description: 設定已更新，請重新載入版本後再儲存
   /api/v1/feedback/mine:
     get:
       tags:

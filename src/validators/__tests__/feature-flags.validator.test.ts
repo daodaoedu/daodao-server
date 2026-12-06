@@ -1,5 +1,5 @@
 import { createFeatureFlagSchema, featureFlagParamsSchema, publicFeatureFlagsQuerySchema, updateFeatureFlagSchema } from '../feature-flags.validator';
-const configuration = { name: 'Feature', description: '', stage: 'off', organizationIds: [] };
+const configuration = { expectedRevision: 1, name: 'Feature', description: '', stage: 'off', organizationIds: [] };
 describe('feature release input contract', () => {
   test.each(['homeTimeline', 'newFeature_v2-test', 'a'.repeat(64)])('accepts extensible identifier %s', key => {
     expect(featureFlagParamsSchema.parse({ key })).toEqual({ key });
@@ -33,5 +33,23 @@ describe('feature release input contract', () => {
     expect(publicFeatureFlagsQuerySchema.parse({ organizationId: '9' })).toEqual({ organizationId: 9 });
     expect(publicFeatureFlagsQuerySchema.parse({})).toEqual({});
     expect(publicFeatureFlagsQuerySchema.safeParse({ userId: '7' }).success).toBe(false);
+  });
+});
+
+describe('feature control revision and stewardship', () => {
+  it('requires a positive integer revision on update', () => {
+    const { expectedRevision: _revision, ...legacy } = configuration;
+    expect(updateFeatureFlagSchema.safeParse(legacy).success).toBe(false);
+    for (const expectedRevision of [0, -1, 1.5, '1', null]) expect(updateFeatureFlagSchema.safeParse({ ...configuration, expectedRevision }).success).toBe(false);
+  });
+  it('accepts nullable stewardship and a real leap-day date', () => {
+    expect(updateFeatureFlagSchema.parse({ ...configuration, owner: ' 團隊 A ', reviewDate: '2028-02-29' })).toMatchObject({ owner: '團隊 A', reviewDate: '2028-02-29' });
+    expect(createFeatureFlagSchema.parse({ key: 'feature', name: 'Feature', description: '', owner: null, reviewDate: null })).toMatchObject({ owner: null, reviewDate: null });
+  });
+  test.each(['2026-02-29', '2026-04-31', '2026-13-01', '2026-00-01', '2026-1-01', '2026-01-01T00:00:00Z', '0000-01-01'])('rejects unsafe date %s', reviewDate => {
+    expect(updateFeatureFlagSchema.safeParse({ ...configuration, reviewDate }).success).toBe(false);
+  });
+  it('limits owner to 100 characters', () => {
+    expect(updateFeatureFlagSchema.safeParse({ ...configuration, owner: 'a'.repeat(101) }).success).toBe(false);
   });
 });

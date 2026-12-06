@@ -10,8 +10,8 @@ describe('feature registry reads', () => {
   });
   it('reads arbitrary registered features with administrative metadata', async () => {
     const now = new Date();
-    query.mockResolvedValue([{ key: 'newFeature', name: 'New', description: '', stage: 'alpha', organization_ids: [9], updated_at: now }]);
-    expect(await listFeatureFlags()).toEqual([{ key: 'newFeature', name: 'New', description: '', stage: 'alpha', organizationIds: [9], updatedAt: now.toISOString() }]);
+    query.mockResolvedValue([{ key: 'newFeature', name: 'New', description: '', stage: 'alpha', revision: 1, owner: null, review_date: null, organization_ids: [9], updated_at: now }]);
+    expect(await listFeatureFlags()).toEqual([{ key: 'newFeature', name: 'New', description: '', stage: 'alpha', revision: 1, owner: null, reviewDate: null, organizationIds: [9], updatedAt: now.toISOString() }]);
   });
   it('exposes dynamic boolean results without administrative metadata', async () => {
     query.mockResolvedValue([{ key: 'newFeature', enabled: true }, { key: 'another', enabled: false }]);

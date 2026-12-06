@@ -2671,6 +2671,9 @@ model survey_response_deletion_audits {
 
 /// Runtime product release registry; storage owns the additive migration.
 model feature_flags {
+  revision      Int      @default(1)
+  owner         String?  @db.VarChar(100)
+  review_date   DateTime? @db.Date
   key           String   @id @db.VarChar(64)
   name          String   @db.VarChar(100)
   description   String   @default("") @db.VarChar(500)
