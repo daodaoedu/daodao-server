@@ -47,10 +47,12 @@ import {
   findAll,
   findById,
   create,
+  batchCreate,
   update,
   deleteFunction,
   findUserPractices,
-  getUserStats
+  getUserStats,
+  copyPractice
 } from '@/services/practice.service';
 
 describe('Practice Service', () => {
@@ -68,6 +70,7 @@ describe('Practice Service', () => {
     mockFanoutToConnectedPartners.mockResolvedValue(undefined);
     prismaMock.follows.findMany.mockResolvedValue([] as any);
     prismaMock.connections.findMany.mockResolvedValue([] as any);
+    prismaMock.entity_resources.findMany.mockResolvedValue([]);
   });
 
   describe('findAll', () => {
@@ -136,10 +139,12 @@ describe('Practice Service', () => {
       expect(prismaMock.practices.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
-            OR: [
-              { title: { contains: 'test search', mode: 'insensitive' } },
-              { practice_action: { contains: 'test search', mode: 'insensitive' } }
-            ]
+            AND: expect.arrayContaining([{
+              OR: [
+                { title: { contains: 'test search', mode: 'insensitive' } },
+                { practice_action: { contains: 'test search', mode: 'insensitive' } }
+              ]
+            }])
           })
         })
       );
@@ -173,10 +178,19 @@ describe('Practice Service', () => {
   });
 
   describe('findById', () => {
-    it('should retrieve practice by ID successfully', async () => {
+    it.each([
+      { viewer: undefined, shared: false, visible: false },
+      { viewer: 2, shared: false, visible: false },
+      { viewer: 1, shared: false, visible: true },
+      { viewer: undefined, shared: true, visible: true },
+      { viewer: 2, shared: true, visible: true },
+    ])('returns the correct expectation for viewer=$viewer and shared=$shared', async ({ viewer, shared, visible }) => {
       const mockPractice = {
         id: 1,
         external_id: 'test-practice-uuid',
+        user_id: 1,
+        expected_outcome: 'Understand a podcast',
+        expected_outcome_shared: shared,
         title: 'Test Practice',
         practice_action: '閱讀技術書籍',
         start_date: new Date('2025-01-01'),
@@ -209,8 +223,10 @@ describe('Practice Service', () => {
       prismaMock.practice_checkins.groupBy.mockResolvedValue([]);
       prismaMock.entity_resources.findMany.mockResolvedValue([]);
 
-      const result = await findById(1);
+      const result = await findById(1, viewer);
 
+      expect(result.data.expectedOutcome).toBe(visible ? 'Understand a podcast' : undefined);
+      expect(result.data.expectedOutcomeShared).toBe(visible ? shared : undefined);
       expect(result.success).toBe(true);
       expect(result.data.id).toBe('test-practice-uuid');
       expect(result.data.title).toBe('Test Practice');
@@ -251,6 +267,72 @@ describe('Practice Service', () => {
       prismaMock.practices.findUnique.mockResolvedValue(null);
 
       await expect(findById(999)).rejects.toThrow('實踐不存在');
+    });
+  });
+
+  describe('unshared expectation stays private after schema synchronization', () => {
+    const privateExpectation = 'Private unshared expectation must never reach another reader';
+    const practiceWithPrivateExpectation = () => ({
+      id: 1,
+      external_id: 'practice-with-private-expectation',
+      user_id: 1,
+      cohort_id: null,
+      title: 'Public practice',
+      status: 'active',
+      privacy_status: 'public',
+      practice_time_periods: [],
+      progress_percentage: 20,
+      created_at: new Date('2026-12-01T00:00:00.000Z'),
+      deleted_at: null,
+      expected_outcome: privateExpectation,
+      expected_outcome_shared: false,
+      users: {
+        id: 1,
+        external_id: 'practice-owner',
+        nickname: 'Owner',
+        contacts: null,
+        user_positions: []
+      }
+    });
+
+    beforeEach(() => {
+      prismaMock.comments.groupBy.mockResolvedValue([]);
+      prismaMock.entity_tags.findMany.mockResolvedValue([]);
+      prismaMock.practice_checkins.groupBy.mockResolvedValue([]);
+      prismaMock.entity_resources.findMany.mockResolvedValue([]);
+    });
+
+    it.each([
+      { audience: 'anonymous reader', viewerId: undefined },
+      { audience: 'another signed-in reader', viewerId: 2 }
+    ])('omits private expectation fields from the detail response for $audience', async ({ viewerId }) => {
+      prismaMock.practices.findUnique.mockResolvedValue(practiceWithPrivateExpectation() as never);
+
+      const response = JSON.parse(JSON.stringify(await findById(1, viewerId)));
+
+      expect(response.success).toBe(true);
+      expect(response.data).toEqual(expect.objectContaining({ id: 'practice-with-private-expectation', title: 'Public practice' }));
+      expect(response.data).not.toHaveProperty('expected_outcome');
+      expect(response.data).not.toHaveProperty('expected_outcome_shared');
+      expect(response.data).not.toHaveProperty('expectedOutcome');
+      expect(response.data).not.toHaveProperty('expectedOutcomeShared');
+      expect(JSON.stringify(response)).not.toContain(privateExpectation);
+    });
+
+    it('omits private expectation fields from the public practice list', async () => {
+      prismaMock.practices.findMany.mockResolvedValue([practiceWithPrivateExpectation()] as never);
+      prismaMock.practices.count.mockResolvedValue(1);
+
+      const response = JSON.parse(JSON.stringify(await findAll({ page: 1, limit: 20 })));
+
+      expect(response.success).toBe(true);
+      expect(response.data).toHaveLength(1);
+      expect(response.data[0]).toEqual(expect.objectContaining({ id: 'practice-with-private-expectation', title: 'Public practice' }));
+      expect(response.data[0]).not.toHaveProperty('expected_outcome');
+      expect(response.data[0]).not.toHaveProperty('expected_outcome_shared');
+      expect(response.data[0]).not.toHaveProperty('expectedOutcome');
+      expect(response.data[0]).not.toHaveProperty('expectedOutcomeShared');
+      expect(JSON.stringify(response)).not.toContain(privateExpectation);
     });
   });
 
@@ -316,6 +398,23 @@ describe('Practice Service', () => {
         'Practice created',
         expect.objectContaining({ practiceId: 1, userId: 1 })
       );
+    });
+
+    // daodao#277：結束日含開始日當天（開始日 + 天數 − 1），與範本庫、梯次指派同一規則
+    it('writes end_date = startDate + durationDays - 1', async () => {
+      prismaMock.practices.count.mockResolvedValue(0);
+      prismaMock.practices.create.mockResolvedValue({
+        id: 1, external_id: 'practice-uuid', title: 'New Practice', status: 'not_started', progress_percentage: 20,
+        practice_time_periods: [], theme_color: '#FCDD84', created_at: new Date(),
+        users: { id: 1, external_id: 'user-1', nickname: 'Test', contacts: null, user_positions: [] }
+      } as any);
+      prismaMock.follows.findMany.mockResolvedValue([] as any);
+
+      await create({ ...mockCreateRequest, startDate: '2026-10-20', durationDays: 7, tags: [] }, 1);
+
+      const data = prismaMock.practices.create.mock.calls[0][0].data as { start_date: Date; end_date: Date };
+      expect(data.start_date.toISOString()).toBe('2026-10-20T00:00:00.000Z');
+      expect(data.end_date.toISOString()).toBe('2026-10-26T00:00:00.000Z');
     });
 
     it('should handle tag linking', async () => {
@@ -424,7 +523,7 @@ describe('Practice Service', () => {
           actorId: 1,
           entityType: 'practice',
           entityId: 1,
-          priority: 'P2',
+          priority: 'P1',
           payload: { practice_title: 'New Practice' },
         });
       });
@@ -483,6 +582,67 @@ describe('Practice Service', () => {
 
       expect(mockEnqueuePracticeEmail).not.toHaveBeenCalled();
     });
+
+    describe('initial status by start date (daodao#212)', () => {
+      // 固定在 2026-10-12 10:00 Asia/Taipei，避免跨台灣午夜時測試不穩
+      beforeAll(() => {
+        jest.useFakeTimers({ now: new Date('2026-10-12T02:00:00.000Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask', 'setTimeout', 'setInterval'] });
+      });
+      afterAll(() => {
+        jest.useRealTimers();
+      });
+
+      const taipeiDay = (offsetDays: number) => {
+        const d = new Date(Date.now() + offsetDays * 86400000);
+        return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
+      };
+      const createdStatus = (callIndex = 0) =>
+        (prismaMock.practices.create.mock.calls[callIndex][0] as any).data.status;
+
+      beforeEach(() => {
+        prismaMock.practices.count.mockResolvedValue(0);
+        prismaMock.practices.create.mockResolvedValue({
+          id: 1,
+          external_id: 'practice-uuid-1',
+          title: 'New Practice',
+          status: 'active',
+          progress_percentage: 20,
+          practice_time_periods: ['morning'],
+          theme_color: '#FCDD84',
+          created_at: new Date(),
+          users: { id: 1, external_id: 'user-1', nickname: 'Test', contacts: null, user_positions: [] }
+        } as any);
+        prismaMock.tags.upsert.mockResolvedValue({ id: 1, name: 'test' } as any);
+        prismaMock.entity_tags.upsert.mockResolvedValue({} as any);
+      });
+
+      it('creates a practice starting today as active so it shows under 進行中', async () => {
+        await create({ ...mockCreateRequest, startDate: taipeiDay(0), isDraft: false }, 1);
+        expect(createdStatus()).toBe('active');
+      });
+
+      it('creates a practice starting in the future as not_started', async () => {
+        await create({ ...mockCreateRequest, startDate: taipeiDay(3), isDraft: false }, 1);
+        expect(createdStatus()).toBe('not_started');
+      });
+
+      it('keeps drafts as draft regardless of start date', async () => {
+        await create({ ...mockCreateRequest, startDate: taipeiDay(0), isDraft: true }, 1);
+        expect(createdStatus()).toBe('draft');
+      });
+
+      it('applies the rule per segment in batch create', async () => {
+        await batchCreate(
+          [
+            { ...mockCreateRequest, startDate: taipeiDay(0), durationDays: 7, isDraft: false },
+            { ...mockCreateRequest, startDate: taipeiDay(7), durationDays: 7, isDraft: false },
+          ],
+          1
+        );
+        expect(createdStatus(0)).toBe('active');
+        expect(createdStatus(1)).toBe('not_started');
+      });
+    });
   });
 
   describe('update', () => {
@@ -525,6 +685,27 @@ describe('Practice Service', () => {
       expect(result.data.title).toBe('Updated Practice');
       expect(result.data.checkInCount).toBe(0);
       expect(result.data.themeColor).toBe('#FCDD84');
+    });
+
+    // daodao#277：改開始日／天數時重算的結束日與建立時同一規則
+    it('recomputes end_date = startDate + durationDays - 1 on update', async () => {
+      prismaMock.practices.findUnique.mockResolvedValue({
+        id: 1, user_id: 1, status: 'not_started', practice_time_periods: [], created_at: new Date(), deleted_at: null
+      } as any);
+      prismaMock.practice_checkins.count.mockResolvedValue(0);
+      prismaMock.practices.update.mockResolvedValue({
+        id: 1, external_id: 'practice-uuid', title: 'Updated Practice', status: 'not_started', progress_percentage: 20,
+        practice_time_periods: [], theme_color: '#FCDD84', created_at: new Date(), deleted_at: null,
+        users: { id: 1, external_id: 'user-1', nickname: 'Test', contacts: null, user_positions: [] }
+      } as any);
+      prismaMock.comments.groupBy.mockResolvedValue([]);
+      prismaMock.entity_tags.findMany.mockResolvedValue([]);
+      prismaMock.practice_checkins.groupBy.mockResolvedValue([]);
+
+      await update(1, { startDate: '2026-10-20', durationDays: 7 }, 1);
+
+      const data = prismaMock.practices.update.mock.calls[0][0].data as { end_date: Date };
+      expect(data.end_date.toISOString()).toBe('2026-10-26T00:00:00.000Z');
     });
 
     it('should fan out regular updates only for public practice', async () => {
@@ -619,6 +800,51 @@ describe('Practice Service', () => {
       prismaMock.practices.findUnique.mockResolvedValue(null);
 
       await expect(update(999, mockUpdateRequest, 1)).rejects.toThrow('實踐不存在');
+    });
+
+    // daodao#590 AC-03／AC-04：期待文字與分享一起儲存；清空或只有空白時回到私人空白
+    describe('expected outcome', () => {
+      const savedData = async (request: Parameters<typeof update>[1]): Promise<Record<string, unknown>> => {
+        prismaMock.practices.findUnique.mockResolvedValue({
+          id: 1, user_id: 1, status: 'not_started', practice_time_periods: [], created_at: new Date(), deleted_at: null
+        } as any);
+        prismaMock.practice_checkins.count.mockResolvedValue(0);
+        prismaMock.practices.update.mockResolvedValue({
+          id: 1, external_id: 'practice-uuid', title: 'T', status: 'not_started', practice_time_periods: [],
+          created_at: new Date(), deleted_at: null, expected_outcome: null, expected_outcome_shared: false,
+          users: { id: 1, external_id: 'user-1', nickname: 'Test', contacts: null, user_positions: [] }
+        } as any);
+        prismaMock.comments.groupBy.mockResolvedValue([]);
+        prismaMock.entity_tags.findMany.mockResolvedValue([]);
+        prismaMock.practice_checkins.groupBy.mockResolvedValue([]);
+        await update(1, request, 1);
+        return prismaMock.practices.update.mock.calls[0][0].data as Record<string, unknown>;
+      };
+
+      it.each([
+        { request: { expectedOutcome: '  聽懂 podcast  ', expectedOutcomeShared: true }, outcome: '聽懂 podcast', shared: true },
+        { request: { expectedOutcome: '聽懂 podcast', expectedOutcomeShared: false }, outcome: '聽懂 podcast', shared: false },
+        { request: { expectedOutcome: '   ', expectedOutcomeShared: true }, outcome: null, shared: false },
+        { request: { expectedOutcome: null, expectedOutcomeShared: true }, outcome: null, shared: false },
+        // 只送新文字、沒帶分享設定：不能沿用舊的「公開」把作者沒確認過的新文字公開
+        { request: { expectedOutcome: '改寫後的期待' }, outcome: '改寫後的期待', shared: false },
+      ])('saves $request as outcome=$outcome shared=$shared', async ({ request, outcome, shared }) => {
+        const data = await savedData(request);
+        expect(data.expected_outcome).toBe(outcome);
+        expect(data.expected_outcome_shared).toBe(shared);
+      });
+
+      it('leaves the expectation untouched when other fields are updated', async () => {
+        const data = await savedData({ title: 'Renamed' });
+        expect(data).not.toHaveProperty('expected_outcome');
+        expect(data).not.toHaveProperty('expected_outcome_shared');
+      });
+
+      it('rejects a non-owner changing the expectation', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue({ id: 1, user_id: 2, status: 'not_started', deleted_at: null } as any);
+        await expect(update(1, { expectedOutcome: 'x', expectedOutcomeShared: true }, 1)).rejects.toThrow('沒有權限修改此實踐');
+        expect(prismaMock.practices.update).not.toHaveBeenCalled();
+      });
     });
 
     it('should throw error when user lacks permission', async () => {
@@ -806,6 +1032,167 @@ describe('Practice Service', () => {
       await update(1, { title: 'Updated Title' }, 1);
 
       expect(mockEnqueuePracticeEmail).not.toHaveBeenCalled();
+    });
+
+    describe('publishing a draft sets status by start date (daodao#212)', () => {
+      // 固定在 2026-10-12 10:00 Asia/Taipei，避免跨台灣午夜時測試不穩
+      beforeAll(() => {
+        jest.useFakeTimers({ now: new Date('2026-10-12T02:00:00.000Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask', 'setTimeout', 'setInterval'] });
+      });
+      afterAll(() => {
+        jest.useRealTimers();
+      });
+
+      const taipeiMidnight = (offsetDays: number) => {
+        const d = new Date(Date.now() + offsetDays * 86400000);
+        return new Date(`${d.toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' })}T00:00:00.000Z`);
+      };
+      const updatedStatus = () => (prismaMock.practices.update.mock.calls[0][0] as any).data.status;
+
+      const arrange = (startDate: Date, status = 'draft', endDate: Date | null = null) => {
+        prismaMock.practices.findUnique.mockResolvedValue({
+          id: 1,
+          user_id: 1,
+          status,
+          start_date: startDate,
+          end_date: endDate,
+          duration_days: 14,
+          practice_time_periods: [],
+          created_at: new Date(),
+          deleted_at: null
+        } as any);
+        prismaMock.practice_checkins.count.mockResolvedValue(0);
+        prismaMock.practices.update.mockResolvedValue({
+          id: 1,
+          external_id: 'practice-uuid',
+          title: 'Published Practice',
+          status: 'active',
+          progress_percentage: 20,
+          practice_time_periods: [],
+          theme_color: '#FCDD84',
+          created_at: new Date(),
+          deleted_at: null,
+          users: { id: 1, external_id: 'user-1', nickname: 'Test', contacts: null, user_positions: [] }
+        } as any);
+        prismaMock.comments.groupBy.mockResolvedValue([]);
+        prismaMock.entity_tags.findMany.mockResolvedValue([]);
+        prismaMock.practice_checkins.groupBy.mockResolvedValue([]);
+      };
+
+      it('publishes a draft that starts today as active', async () => {
+        arrange(taipeiMidnight(0));
+        await update(1, { isDraft: false }, 1);
+        expect(updatedStatus()).toBe('active');
+      });
+
+      it('publishes a draft that starts in the future as not_started', async () => {
+        arrange(taipeiMidnight(3));
+        await update(1, { isDraft: false }, 1);
+        expect(updatedStatus()).toBe('not_started');
+      });
+
+      it('uses the start date sent in the same request', async () => {
+        arrange(taipeiMidnight(3));
+        await update(1, { isDraft: false, startDate: taipeiMidnight(0).toISOString().slice(0, 10) }, 1);
+        expect(updatedStatus()).toBe('active');
+      });
+
+      it('moves an active practice without check-ins back to not_started when its start date is pushed to the future', async () => {
+        arrange(taipeiMidnight(0), 'active');
+        await update(1, { startDate: taipeiMidnight(3).toISOString().slice(0, 10) }, 1);
+        expect(updatedStatus()).toBe('not_started');
+      });
+
+      it('moves a not_started practice to active when its start date is moved to today', async () => {
+        arrange(taipeiMidnight(3), 'not_started');
+        await update(1, { startDate: taipeiMidnight(0).toISOString().slice(0, 10) }, 1);
+        expect(updatedStatus()).toBe('active');
+      });
+
+      it('publishes a draft via status=not_started as active when it starts today', async () => {
+        arrange(taipeiMidnight(0));
+        await update(1, { status: 'not_started' }, 1);
+        expect(updatedStatus()).toBe('active');
+      });
+
+      // daodao#304：燈塔草稿期間已過才啟用，直接是已完成，不能打卡；也不寄「實踐建立」PE01
+      it('publishes a draft whose end date has passed as completed', async () => {
+        arrange(taipeiMidnight(-20), 'draft', taipeiMidnight(-7));
+        await update(1, { status: 'active', isDraft: false }, 1);
+        expect(updatedStatus()).toBe('completed');
+        expect(mockEnqueuePracticeEmail).not.toHaveBeenCalled();
+      });
+
+      it('publishes a draft whose end date is today as active', async () => {
+        arrange(taipeiMidnight(-13), 'draft', taipeiMidnight(0));
+        await update(1, { status: 'active', isDraft: false }, 1);
+        expect(updatedStatus()).toBe('active');
+      });
+
+      it('uses the end date recomputed from a start date sent in the same request', async () => {
+        arrange(taipeiMidnight(-20), 'draft', taipeiMidnight(-7));
+        await update(1, { isDraft: false, startDate: taipeiMidnight(0).toISOString().slice(0, 10) }, 1);
+        expect(updatedStatus()).toBe('active');
+      });
+
+      it('does not change the status of a non-draft practice when isDraft=false is sent', async () => {
+        arrange(taipeiMidnight(-20), 'completed');
+        await update(1, { isDraft: false }, 1);
+        expect(updatedStatus()).toBeUndefined();
+      });
+    });
+  });
+
+  // daodao#277：複製出的實踐從今天開始，結束日 = 開始日 + 天數 − 1（與範本庫、梯次指派同一規則）
+  describe('copyPractice', () => {
+    it('writes end_date = start_date + duration_days - 1', async () => {
+      prismaMock.practices.findUnique.mockResolvedValue({
+        id: 5, user_id: 1, cohort_id: null, deleted_at: null, privacy_status: 'public', status: 'active',
+        title: '每天寫三行', practice_action: '書寫', duration_days: 7, session_duration_minutes: 30,
+        frequency_min_days: 2, frequency_max_days: 4, practice_time_periods: [], other_context: null,
+        theme_color: '#FCDD84', template_id: null
+      } as any);
+      prismaMock.entity_tags.findMany.mockResolvedValue([] as any);
+      prismaMock.entity_resources.findMany.mockResolvedValue([] as any);
+      prismaMock.practices.create.mockResolvedValue({ id: 9, external_id: 'copied-uuid' } as any);
+      prismaMock.practices.update.mockResolvedValue({} as any);
+
+      const result = await copyPractice(5, 1);
+
+      expect(result.data.id).toBe('copied-uuid');
+      const data = prismaMock.practices.create.mock.calls[0][0].data as { start_date: Date; end_date: Date };
+      expect(data.end_date.getTime() - data.start_date.getTime()).toBe(6 * 86_400_000);
+    });
+
+    // daodao#336：開始日取台北日曆日，不受程序時區影響（台北 00:00–08:00 時 UTC 還是前一天）
+    describe('start_date is today in Asia/Taipei', () => {
+      afterEach(() => jest.useRealTimers());
+
+      it.each([
+        ['台北 00:00', '2026-10-22', '2026-10-28', '2026-10-21T16:00:00.000Z'],
+        ['台北 07:59', '2026-10-22', '2026-10-28', '2026-10-21T23:59:00.000Z'],
+        ['台北 08:00', '2026-10-22', '2026-10-28', '2026-10-22T00:00:00.000Z'],
+        ['台北 14:00', '2026-10-22', '2026-10-28', '2026-10-22T06:00:00.000Z'],
+      ])('%s 複製 7 天實踐：開始 %s、結束 %s', async (_label, expectedStart, expectedEnd, now) => {
+        jest.useFakeTimers({ now: new Date(now), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask', 'setTimeout', 'setInterval'] });
+        prismaMock.practices.findUnique.mockResolvedValue({
+          id: 5, user_id: 2, cohort_id: null, deleted_at: null, privacy_status: 'public', status: 'active',
+          title: '每天寫三行', practice_action: '書寫', duration_days: 7, session_duration_minutes: 30,
+          frequency_min_days: 2, frequency_max_days: 4, practice_time_periods: [], other_context: null,
+          theme_color: '#FCDD84', template_id: null
+        } as any);
+        prismaMock.entity_tags.findMany.mockResolvedValue([] as any);
+        prismaMock.entity_resources.findMany.mockResolvedValue([] as any);
+        prismaMock.practices.create.mockResolvedValue({ id: 9, external_id: 'copied-uuid' } as any);
+        prismaMock.practices.update.mockResolvedValue({} as any);
+
+        await copyPractice(5, 1);
+
+        const data = prismaMock.practices.create.mock.calls[0][0].data as { start_date: Date; end_date: Date; status: string };
+        expect(data.start_date.toISOString()).toBe(`${expectedStart}T00:00:00.000Z`);
+        expect(data.end_date.toISOString()).toBe(`${expectedEnd}T00:00:00.000Z`);
+        expect(data.status).toBe('active');
+      });
     });
   });
 

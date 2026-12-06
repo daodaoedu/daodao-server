@@ -9,6 +9,8 @@ import { asyncHandler, UnauthorizedError, NotFoundError, BadRequestError } from 
 import { notificationPreferenceService } from '../services/notification-preference.service';
 import { verifyUnsubscribeToken } from '../services/notification-unsubscribe.service';
 import { prisma } from '../services/database/prisma.service';
+import { NOTIFICATION_TYPES } from '../constants/notification-type';
+import { chatNotificationAccessService } from '../services/chat-notification-access.service';
 import { createSuccessResponse } from '../utils/response-helper';
 
 // ============================================================================
@@ -81,6 +83,9 @@ export const updatePreferences = asyncHandler(async (req: Request, res: Response
  * - P1 優先，再依 created_at DESC
  * - cursor 分頁：?cursor=<id>&limit=20
  */
+/** 系統以團隊身分發出的通知顯示的 actor 名稱 */
+const TEAM_ACTOR_NAME = '島島團隊';
+
 export const getNotifications = asyncHandler(async (req: Request, res: Response) => {
   if (!req.user?.id) throw new UnauthorizedError('需要登入');
 
@@ -90,6 +95,7 @@ export const getNotifications = asyncHandler(async (req: Request, res: Response)
 
   const where: Prisma.notificationsWhereInput = {
     recipient_id: userId,
+    type: { not: NOTIFICATION_TYPES.COHORT_WEEKLY_DIGEST },
   };
 
   if (cursor) {
@@ -157,13 +163,32 @@ export const getNotifications = asyncHandler(async (req: Request, res: Response)
       })).toString('base64')
     : null;
 
-  // 查詢未讀通知數（不受 cursor 分頁影響，始終返回全量未讀數）
-  const unreadCount = await prisma.notifications.count({
-    where: { recipient_id: userId, is_read: false },
-  });
+  // 已被移出聊天室的成員不再看到該聊天室的通知（daodao#555）；cursor 仍依原始列計算，分頁不跳號
+  const visibleItems = await chatNotificationAccessService.dropInaccessibleChatNotifications(
+    userId,
+    items,
+    NOTIFICATION_TYPES.CHAT_MESSAGE
+  );
+
+  // 查詢未讀通知數（不受 cursor 分頁影響，始終返回全量未讀數；扣掉已無權讀取的聊天室通知）
+  const [rawUnreadCount, unreadChatRows] = await Promise.all([
+    prisma.notifications.count({
+      where: { recipient_id: userId, is_read: false, type: { not: NOTIFICATION_TYPES.COHORT_WEEKLY_DIGEST } },
+    }),
+    prisma.notifications.findMany({
+      where: { recipient_id: userId, is_read: false, type: NOTIFICATION_TYPES.CHAT_MESSAGE },
+      select: { type: true, entity_id: true },
+    }),
+  ]);
+  const visibleUnreadChatRows = await chatNotificationAccessService.dropInaccessibleChatNotifications(
+    userId,
+    unreadChatRows,
+    NOTIFICATION_TYPES.CHAT_MESSAGE
+  );
+  const unreadCount = rawUnreadCount - (unreadChatRows.length - visibleUnreadChatRows.length);
 
   // 對 payload 缺少 entity_external_id 的 practice 通知，批次補查 external_id
-  const missingExternalIdPracticeIds = items
+  const missingExternalIdPracticeIds = visibleItems
     .filter((row) => {
       const p = (row.payload ?? {}) as Record<string, unknown>;
       return row.entity_type === 'practice' && !p.entity_external_id;
@@ -182,7 +207,7 @@ export const getNotifications = asyncHandler(async (req: Request, res: Response)
   }
 
   // 對 payload 缺少 entity_external_id 的 comment 通知，補查對應 practice/checkin metadata
-  const missingExternalIdCommentIds = items
+  const missingExternalIdCommentIds = visibleItems
     .filter((row) => {
       const p = (row.payload ?? {}) as Record<string, unknown>;
       return row.entity_type === 'comment' && !p.entity_external_id;
@@ -254,14 +279,17 @@ export const getNotifications = asyncHandler(async (req: Request, res: Response)
   }
 
   /** 將 payload JSONB 展開為前端所需欄位 */
-  const notifications = items.map((row) => {
+  const notifications = visibleItems.map((row) => {
     const p = (row.payload ?? {}) as Record<string, unknown>;
-    const commentMetadata = commentMetadataMap.get(row.entity_id);
-    // 優先使用 payload 中的 external_id，否則查 practiceExternalIdMap，最後 fallback 到 entity_id
+    // 補查表以 entity_id 為 key，只能套用在同類型的通知上；否則其他類型（如 feedback）的 id
+    // 撞到同頁 practice／comment 的 id 時會被換成別的實體（daodao#451）
+    const commentMetadata = row.entity_type === 'comment' ? commentMetadataMap.get(row.entity_id) : undefined;
+    const practiceExternalId = row.entity_type === 'practice' ? practiceExternalIdMap.get(row.entity_id) : undefined;
+    // 優先使用 payload 中的 external_id，否則查補查表，最後 fallback 到 entity_id
     const entityId =
       (p.entity_external_id as string | undefined) ??
       commentMetadata?.entityExternalId ??
-      practiceExternalIdMap.get(row.entity_id) ??
+      practiceExternalId ??
       String(row.entity_id);
     return {
       id:               row.id,
@@ -272,18 +300,29 @@ export const getNotifications = asyncHandler(async (req: Request, res: Response)
       isRead:           row.is_read ?? false,
       aggregationCount: row.aggregation_count ?? 1,
       createdAt:        row.created_at,
-      actor: {
-        id:       row.actor.external_id ?? '',
-        name:     row.actor.nickname ?? '',
-        photoURL: row.actor.contacts?.photo_url ?? undefined,
-        customId: row.actor.custom_id ?? null,
-      },
+      // 團隊回覆錯誤回報：actor 是回覆的管理者，對回報者只顯示「島島團隊」，
+      // 不回傳管理者的 id、暱稱、頭像、customId（daodao#451）
+      actor: row.type === NOTIFICATION_TYPES.FEEDBACK_REPLIED
+        ? { id: '', name: TEAM_ACTOR_NAME, photoURL: undefined, customId: null }
+        : {
+            id:       row.actor.external_id ?? '',
+            name:     row.actor.nickname ?? '',
+            photoURL: row.actor.contacts?.photo_url ?? undefined,
+            customId: row.actor.custom_id ?? null,
+          },
       ...(p.practice_title !== undefined        && { practiceTitle:        p.practice_title as string }),
       ...(p.intent !== undefined                && { connectMessage:        p.intent as string }),
       ...(p.content !== undefined               && { content:               p.content as string }),
       ...(p.connection_request_id !== undefined && { connectionRequestId:   p.connection_request_id as number }),
       ...(p.reactionType !== undefined          && { reactionType:          p.reactionType as string }),
-      ...(p.url !== undefined                   && { url:                   p.url as string }),
+      ...(typeof p.url === 'string'             && { url: p.url }),
+      ...(typeof p.cohortName === 'string'      && { cohortName: p.cohortName }),
+      ...(typeof p.message === 'string'         && { message: p.message }),
+      ...(typeof p.entityTitle === 'string'     && { entityTitle: p.entityTitle }),
+      ...(p.chatNotificationKind === 'mention' || p.chatNotificationKind === 'general'
+        ? { chatNotificationKind: p.chatNotificationKind }
+        : {}),
+      ...(typeof p.chatRoomName === 'string'    && { chatRoomName:           p.chatRoomName }),
       ...(row.entity_type === 'buddy_request'   && { buddyRequestId:        row.entity_id }),
       ...((p.checkinId !== undefined || commentMetadata?.checkinId !== undefined) && {
         checkinId: (p.checkinId as number | undefined) ?? commentMetadata?.checkinId,

@@ -13,6 +13,7 @@ export const NOTIFICATION_TYPES = {
   COMMENT:       'Comment',
   COMMENT_REPLY: 'CommentReply',
   MENTION:       'Mention',
+  CHAT_MESSAGE:  'ChatMessage',
 
   // 追蹤
   USER_FOLLOWED:     'UserFollowed',
@@ -42,6 +43,16 @@ export const NOTIFICATION_TYPES = {
   // 願望池 / 路線圖
   WISH_LINKED:     'WishLinked',
   ROADMAP_SHIPPED: 'RoadmapShipped',
+
+  // 燈塔 cohort
+  COHORT_INVITATION:    'CohortInvitation',
+  COHORT_JOINED:        'CohortJoined',
+  COHORT_MEMBER_REMOVED: 'CohortMemberRemoved',
+  COHORT_WEEKLY_DIGEST: 'CohortWeeklyDigest',
+  COHORT_MESSAGE:       'CohortMessage',
+
+  // 錯誤回報（daodao#451）：後台回覆後直接寫入 notifications，不經 notification_events
+  FEEDBACK_REPLIED: 'FeedbackReplied',
 
   // 週報（僅 email，無 InApp/Push）
   WEEKLY_DIGEST: 'WeeklyDigest',

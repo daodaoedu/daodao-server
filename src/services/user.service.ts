@@ -4,11 +4,14 @@
  */
 
 import { prisma } from './database/prisma.service';
+import { recordBlogRegistrationSource, prepareBlogRegistrationSource } from './blog-registration-source.service';
+import { anonymizeCohortEnrollments } from './cohort-anonymization.service';
+import { anonymizeCohortResourceAuthors } from './cohort-resource-author-anonymization.service';
 import { jwtService } from './jwt.service';
+import { generateEmailVerificationToken } from './email-verification-token.service';
 import { emailService } from './email/email.service';
-import { onboardingService } from './onboarding.service';
+import { sendWelcomeEmailInBackground } from './email/welcome-email.service';
 import { quizService } from './quiz.service';
-import { deriveUserSource } from '../utils/onboarding-source';
 import { cityService } from './city.service';
 import {
   UserQueryParams,
@@ -850,11 +853,12 @@ const getOneUser = async (
 const createUser = async (
   userData: CreateUserRequest,
   tempUserId: string,
-  opts?: { quizClaimToken?: string }
+  opts?: { quizClaimToken?: string; blogSourceContext?: unknown }
 ): Promise<ApiSuccessResponse<{ user: FormattedUserResponse; token: string }> & { quizClaimed?: boolean }> => {
+  const blogSourceContext = await prepareBlogRegistrationSource(opts?.blogSourceContext);
   // 將郵件發送資料從 transaction 中提取出來，避免 application-level deadlock
   // （createEmailLog 使用全域 prisma client，而非 tx，會因 FK 檢查等待 transaction commit 造成死鎖）
-  const { response, emailData, onboardingData } = await prisma.$transaction(async (tx) => {
+  const { response, emailData, newUserId, shouldSendWelcome } = await prisma.$transaction(async (tx) => {
     const {
       gender,
       birthDay,
@@ -875,7 +879,6 @@ const createUser = async (
       professionalField,
       personalSlogan,
       referralSource,
-      registrationFlow,
       interestList,
       customId,
       name: nickname
@@ -960,6 +963,9 @@ const createUser = async (
     const newUser = await tx.users.create({
       data: {
         mongo_id: crypto.randomUUID(),
+        verified_login_email: tempUser.verified_login_email,
+        verified: Boolean(tempUser.verified_login_email),
+        verified_at: tempUser.verified_login_email ? new Date() : null,
         nickname: resolvedNickname,
         gender: gender as 'male' | 'female' | 'other' | undefined,
         education_stage: (educationStage as 'elementary' | 'junior_high' | 'high' | 'associate' | 'university' | 'master' | 'doctorate' | 'other') || 'other',
@@ -992,6 +998,8 @@ const createUser = async (
         ON CONFLICT (user_id, tag_id) DO NOTHING
       `;
     }
+
+    await recordBlogRegistrationSource(tx, newUser, blogSourceContext);
 
     // 處理職位關聯
     if (positionList && positionList.length > 0) {
@@ -1067,10 +1075,15 @@ const createUser = async (
 
     // 收集郵件發送資料，在 transaction commit 後才發送
     let pendingEmail: PendingEmailData | null = null;
-    if (isSendEmail && createdUser.contacts?.email) {
+    if (isSendEmail && !tempUser.verified_login_email && createdUser.contacts?.email && createdUser.external_id) {
+      // 驗證信連結只放驗證專用 token，不放上面回給前端的登入 token
+      const verificationToken = generateEmailVerificationToken({
+        id: createdUser.id,
+        externalId: createdUser.external_id,
+      });
       pendingEmail = {
         email: createdUser.contacts.email,
-        verifyLink: `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${newToken}`,
+        verifyLink: `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${encodeURIComponent(verificationToken)}`,
         nickname: createdUser.nickname || undefined,
         userId: createdUser.id
       };
@@ -1088,9 +1101,13 @@ const createUser = async (
     return {
       response: createSuccessResponse(result),
       emailData: pendingEmail,
-      onboardingData: { userId: newUser.id, referralSource: referralSource ?? null, registrationFlow: registrationFlow ?? null },
+      newUserId: newUser.id,
+      shouldSendWelcome: isSendEmail && Boolean(tempUser.verified_login_email),
     };
   });
+
+  // Provider verification bypasses verify-email; retain its welcome side effect after commit.
+  if (shouldSendWelcome) sendWelcomeEmailInBackground(newUserId, 'google-signup');
 
   // Transaction 已 commit，現在發送驗證郵件（含 email_logs 記錄）
   if (emailData) {
@@ -1102,35 +1119,18 @@ const createUser = async (
     );
   }
 
-  // 建立 Onboarding 記錄（await 確保後續 quiz hook 能找到記錄）
-  // skipL0Email: email 尚未驗證，歡迎信延後到驗證成功再寄
-  try {
-    const fromQuiz = onboardingData.registrationFlow === 'quiz';
-    await onboardingService.createOnboarding(
-      onboardingData.userId,
-      deriveUserSource(onboardingData.referralSource, fromQuiz),
-      onboardingData.registrationFlow ?? undefined,
-      { skipL0Email: true },
-    );
-  } catch (err: unknown) {
-    loggerService.warn('Failed to create onboarding record', {
-      userId: onboardingData.userId,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
-
   // 認領匿名測驗結果（臨時用戶轉正式用戶時，用正式的 users.id 認領）
   let quizClaimed = false;
   if (opts?.quizClaimToken) {
     try {
-      const claimed = await quizService.claimByToken(onboardingData.userId, opts.quizClaimToken);
+      const claimed = await quizService.claimByToken(newUserId, opts.quizClaimToken);
       if (claimed) {
         quizClaimed = true;
-        loggerService.info('Claimed pending quiz result during registration', { userId: onboardingData.userId });
+        loggerService.info('Claimed pending quiz result during registration', { userId: newUserId });
       }
     } catch (err: unknown) {
       loggerService.warn('Failed to claim quiz result during registration', {
-        userId: onboardingData.userId,
+        userId: newUserId,
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -1566,6 +1566,10 @@ const deleteMe = async (externalId: string): Promise<ApiSuccessResponse<{ messag
     const appleId = user.contacts?.apple_id;
     const email = user.contacts?.email;
 
+    // 保留 Lighthouse 名冊與快照，但移除可識別欄位。
+    await anonymizeCohortEnrollments(tx, userId);
+    await anonymizeCohortResourceAuthors(tx, userId);
+
     // --- 3. 刪除用戶（其餘 onDelete: Cascade 的關聯會由 DB 自動處理） ---
     await tx.users.delete({ where: { id: userId } });
 
@@ -1633,6 +1637,10 @@ const deleteUser = async (userId: number): Promise<ApiSuccessResponse<{ message:
     const contacts = user.contacts;
     const basicInfo = user.basic_info;
 
+    // 保留 Lighthouse 名冊與快照，但移除可識別欄位。
+    await anonymizeCohortEnrollments(tx, userId);
+    await anonymizeCohortResourceAuthors(tx, userId);
+
     // 先刪除用戶（解除外鍵引用）
     await tx.users.delete({
       where: { id: userId }
@@ -1653,6 +1661,12 @@ const deleteUser = async (userId: number): Promise<ApiSuccessResponse<{ message:
   });
 
   return createSuccessResponse({ message: '用戶已成功刪除' });
+};
+
+/** Check exact nickname availability, including private users, as createUser does. */
+const checkNameAvailability = async (name: string, currentUserId?: number): Promise<ApiSuccessResponse<{ name: string; available: boolean }>> => {
+  const existingUser = await prisma.users.findFirst({ where: { nickname: name } });
+  return createSuccessResponse({ name, available: !existingUser || existingUser.id === currentUserId });
 };
 
 /**
@@ -2230,11 +2244,6 @@ const getSettingsSections = async (userId: number): Promise<SettingsSections> =>
   };
 };
 
-const isOnboardingProfileComplete = async (userId: number): Promise<boolean> => {
-  const sections = await getSettingsSections(userId);
-  return sections.preferences && sections.account && sections.publicInfo;
-};
-
 /**
  * 獲取設定頁完整度摘要
  * 計算用戶四個設定區塊的完成狀態
@@ -2296,6 +2305,7 @@ export const userService = {
   updateUserWithAvatar,
   deleteMe,
   deleteUser,
+  checkNameAvailability,
   checkCustomIdAvailability,
   setCustomId,
   getUserByCustomId,
@@ -2309,7 +2319,6 @@ export const userService = {
   incrementProfileViews,
   getLoginHistory,
   getUserActivityStats,
-  isOnboardingProfileComplete,
   getSettingsSummary
 } as const;
 

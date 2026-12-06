@@ -7,13 +7,14 @@ if (process.env.NODE_ENV === 'local') {
   require('tsconfig-paths/register');
 }
 import dotenv from 'dotenv';
+import { startOrganizationInvitationDispatch } from './services/email/organization-invitation-dispatch.service';
 // 載入環境變數
 dotenv.config();
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
-import rateLimit from 'express-rate-limit';
+import { createSharedRateLimiter, disconnectRateLimitRedis } from './middleware/shared-rate-limit';
 import slowDown from 'express-slow-down';
 import session from 'express-session';
 import { RedisStore } from 'connect-redis';
@@ -23,6 +24,9 @@ import { prismaService } from './services/database/prisma.service';
 import { emailService } from './services/email/email.service';
 import redis from './services/database/redis.service';
 import { loggerService } from './services/logging/logger.service';
+import { validateFutureLetterEncryptionConfig } from './config/future-letter-encryption.config';
+import { getAuthCookieName } from './utils/cookie-config';
+import { createCorsOptions } from './config/cors.config';
 // BullMQ
 import {
   getRawConnection,
@@ -38,6 +42,12 @@ import {
   registerPracticeStatusScheduledJobs,
   closePracticeStatusWorker,
   setPracticeStatusQueue,
+  // Challenge Email Queue
+  createChallengeEmailQueue,
+  createChallengeEmailWorker,
+  registerChallengeEmailScheduledJobs,
+  closeChallengeEmailWorker,
+  setChallengeEmailQueue,
   // Notification Queues
   createNotificationInAppQueue,
   createNotificationEmailQueue,
@@ -57,11 +67,6 @@ import {
   setSocialNotificationQueue,
   createSocialNotificationWorker,
   closeSocialNotificationWorker,
-  // Onboarding Email Queue
-  createOnboardingEmailQueue,
-  setOnboardingEmailQueue,
-  createOnboardingEmailWorker,
-  closeOnboardingEmailWorker,
   // Email Queue（通用郵件發送佇列）
   createEmailQueue,
   setEmailQueue,
@@ -76,12 +81,20 @@ import {
   closeTagRuleWorker,
   registerTagRuleScheduledJobs,
   type TagRuleJobData,
+  createCohortStatQueue,
+  createCohortStatWorker,
+  registerCohortStatJobs,
+  type CohortStatJobData,
+  createFutureLetterQueue,
+  setFutureLetterQueue,
+  createFutureLetterWorker,
+  closeFutureLetterWorker,
+  type FutureLetterJobData,
 } from './queues';
-import type { OnboardingEmailJobData } from './types/email/onboarding.types';
 import { DEFAULT_EMAIL_SCHEDULES } from './types/email/practice.types';
 import type { Queue, Worker } from 'bullmq';
 import type { PracticeEmailJobData } from './types/email/practice.types';
-import type { PracticeStatusJobData } from './queues';
+import type { ChallengeEmailJobData, PracticeStatusJobData } from './queues';
 import type { SocialNotificationJob } from './types/social.types';
 
 // BullMQ 全域實例
@@ -89,21 +102,30 @@ let practiceEmailQueue: Queue<PracticeEmailJobData> | null = null;
 let practiceEmailWorker: Worker<PracticeEmailJobData> | null = null;
 let practiceStatusQueue: Queue<PracticeStatusJobData> | null = null;
 let practiceStatusWorker: Worker<PracticeStatusJobData> | null = null;
+let challengeEmailQueue: Queue<ChallengeEmailJobData> | null = null;
+let challengeEmailWorker: Worker<ChallengeEmailJobData> | null = null;
 let notificationInAppWorker: Worker | null = null;
 let notificationEmailWorker: Worker | null = null;
 let notificationWeeklyWorker: Worker | null = null;
 let socialNotificationQueue: Queue<SocialNotificationJob> | null = null;
 let socialNotificationWorker: Worker<SocialNotificationJob> | null = null;
-let onboardingEmailQueue: Queue<OnboardingEmailJobData> | null = null;
-let onboardingEmailWorker: Worker<OnboardingEmailJobData> | null = null;
 let emailQueue: Queue<EmailJobData> | null = null;
 let emailWorker: Worker<EmailJobData> | null = null;
 let tagRuleQueue: Queue<TagRuleJobData> | null = null;
 let tagRuleWorker: Worker<TagRuleJobData> | null = null;
+let cohortStatQueue: Queue<CohortStatJobData> | null = null;
+let cohortStatWorker: Worker<CohortStatJobData> | null = null;
+let futureLetterQueue: Queue<FutureLetterJobData> | null = null;
+let futureLetterWorker: Worker<FutureLetterJobData> | null = null;
 
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Private letter data must never fall back to an implicit or development key.
+validateFutureLetterEncryptionConfig();
+// AUTH_COOKIE_NAME 設錯時在啟動就失敗，不要等到每個需登入請求才回 500（daodaoedu/daodao#526）
+getAuthCookieName();
 
 // 安全中間件
 app.use(helmet({
@@ -128,58 +150,11 @@ app.use(cookieParser()); // 解析 Cookie，用於 Cookie 認證
 // 設置 trust proxy
 app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
 
-// CORS 配置
-const corsOptions = {
-  origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-    const allowedOrigins = [
-      process.env.FRONTEND_URL,
-      'http://localhost:4000',
-      'https://www.daoedu.tw',
-      'https://staging-daodao-f2e.daoedu.workers.dev',
-      // daodao.so 域名（正式環境）
-      'https://daodao.so',
-      'https://app.daodao.so',
-      // daodao.so 域名（測試環境）
-      'https://dev.daodao.so',
-      'https://app-dev.daodao.so',
-      // daodao.so 域名（Feature 環境）
-      'https://feat.daodao.so',
-      'https://app-feat.daodao.so'
-    ];
-    const daodaoTestPattern = /^https:\/\/[\w-]+\.daodao-notion-test\.pages\.dev$/;
-    const daodaoSoPattern = /^https:\/\/[\w-]+\.daodao\.so$/;
-    const devPattern = /^https:\/\/[\w-]+\.daoedu\.workers\.dev$/;
-    const localhostPattern = /^https?:\/\/localhost(:[0-9]+)?$/;
-    const chromeExtensionPattern = /^chrome-extension:\/\//;
-
-    // 允許沒有 origin 的請求（例如從同源或某些工具的請求）
-    // 允許已配置的來源
-    // 允許 Chrome 擴充功能
-    // 允許本地開發
-    // 允許所有 daodao.so 子域名
-    if (!origin ||
-      allowedOrigins.includes(origin) ||
-      daodaoTestPattern.test(origin) ||
-      daodaoSoPattern.test(origin) ||
-      devPattern.test(origin) ||
-      localhostPattern.test(origin) ||
-      chromeExtensionPattern.test(origin)) {
-      callback(null, true);
-    } else {
-      // 對於靜態資源（如 favicon），允許所有來源
-      callback(null, false);
-    }
-  },
-  methods: "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-  credentials: true,
-  optionsSuccessStatus: 204
-};
-
-// 使用 CORS 中間件
-app.use(cors(corsOptions));
+// CORS 配置（允許來源見 config/cors.config.ts）
+app.use(cors(createCorsOptions()));
 
 // Rate limiting
-const globalLimiter = rateLimit({
+const globalLimiter = createSharedRateLimiter('server-global', {
   windowMs: 1 * 60 * 1000, // 1 minute
   max: 1000,
   message: "Too many requests from this IP, please try again later.",
@@ -200,7 +175,7 @@ app.use(globalLimiter);
 app.use(speedLimiter);
 
 // Session 配置
-// 與 auth_token cookie 一致：以 COOKIE_DOMAIN 是否設定判斷是否為已部署環境
+// 與登入 cookie 一致：以 COOKIE_DOMAIN 是否設定判斷是否為已部署環境
 const sessionSecret = process.env.SESSION_SECRET;
 if (!sessionSecret) {
   throw new Error('SESSION_SECRET environment variable is required');
@@ -228,11 +203,14 @@ app.use(passport.initialize());
 app.use(passport.session());
 
 // 啟動服務器函數
+let stopOrganizationInvitationDispatch: (() => void) | undefined;
+
 async function startServer() {
   try {
     // 初始化資料庫連線
     await prismaService.connect();
     console.log('🗄️ 資料庫連線已建立');
+    stopOrganizationInvitationDispatch = startOrganizationInvitationDispatch();
 
     // 設置 TypeScript 路由
     setupTypescriptRoutes(app);
@@ -308,6 +286,17 @@ async function initializeBullMQ(): Promise<void> {
     await registerPracticeStatusScheduledJobs(practiceStatusQueue);
     console.log('⏰ 實踐狀態排程任務已註冊（每小時檢查到期實踐）');
 
+    // ===== Challenge Email Queue（共同挑戰信件節點）=====
+    challengeEmailQueue = createChallengeEmailQueue();
+    setChallengeEmailQueue(challengeEmailQueue);
+    console.log('🏝️ Challenge Email Queue 已建立');
+
+    challengeEmailWorker = createChallengeEmailWorker({ concurrency: 1 });
+    console.log('🏝️ Challenge Email Worker 已啟動');
+
+    await registerChallengeEmailScheduledJobs(challengeEmailQueue);
+    console.log('🏝️ 挑戰信件排程任務已註冊（每小時掃描補寄節點）');
+
     // ===== Notification Queues =====
     const notificationInAppQueue = createNotificationInAppQueue();
     setNotificationInAppQueue(notificationInAppQueue);
@@ -333,14 +322,6 @@ async function initializeBullMQ(): Promise<void> {
     socialNotificationWorker = createSocialNotificationWorker({ concurrency: 5 });
     console.log('👥 Social Notification Worker 已啟動');
 
-    // ===== Onboarding Email Queue =====
-    onboardingEmailQueue = createOnboardingEmailQueue();
-    setOnboardingEmailQueue(onboardingEmailQueue);
-    console.log('🎯 Onboarding Email Queue 已建立');
-
-    onboardingEmailWorker = createOnboardingEmailWorker();
-    console.log('🎯 Onboarding Email Worker 已啟動');
-
     // ===== Email Queue（通用郵件發送佇列，含持久化重試）=====
     emailQueue = createEmailQueue();
     setEmailQueue(emailQueue);
@@ -351,6 +332,17 @@ async function initializeBullMQ(): Promise<void> {
 
     await registerEmailRetryScheduledJob(emailQueue);
     console.log('📧 Email 失敗重試排程已註冊（每小時 30 分）');
+
+    // ===== Future Letter Queue =====
+    futureLetterQueue = createFutureLetterQueue();
+    setFutureLetterQueue(futureLetterQueue);
+    futureLetterWorker = createFutureLetterWorker();
+    const { futureLetterService } = await import('./services/future-letter.service');
+    const recoveredFutureLetters = await futureLetterService.recoverOverdueDeliveries();
+    console.log(`💌 Future Letter Queue 已建立，補送 ${recoveredFutureLetters} 封逾期信件`);
+
+    const { recoverPendingFutureLetterEmails } = await import('./services/email/future-letter-email.service');
+    await recoverPendingFutureLetterEmails();
 
     // ===== Tag Rule Evaluation Queue（自動標籤規則評估）=====
     tagRuleQueue = createTagRuleQueue();
@@ -363,6 +355,11 @@ async function initializeBullMQ(): Promise<void> {
     await registerTagRuleScheduledJobs(tagRuleQueue);
     console.log('🏷️ 標籤規則排程任務已註冊（每小時檢查）');
 
+    cohortStatQueue = createCohortStatQueue();
+    cohortStatWorker = createCohortStatWorker();
+    await registerCohortStatJobs(cohortStatQueue);
+    console.log('🗼 燈塔每週統計快照排程已註冊');
+
     console.log('✅ BullMQ 系統初始化完成');
   } catch (error) {
     console.error('❌ BullMQ 初始化失敗:', error);
@@ -372,6 +369,7 @@ async function initializeBullMQ(): Promise<void> {
 
 // 優雅關閉處理
 async function gracefulShutdown(signal: string) {
+  stopOrganizationInvitationDispatch?.();
   console.log(`\n⏳ 收到 ${signal} 信號，正在關閉服務器...`);
   try {
     // 關閉 Practice Email Worker
@@ -398,6 +396,17 @@ async function gracefulShutdown(signal: string) {
       console.log('✅ Practice Status Queue 已關閉');
     }
 
+    // 關閉 Challenge Email Worker 與 Queue
+    if (challengeEmailWorker) {
+      await closeChallengeEmailWorker();
+      console.log('✅ Challenge Email Worker 已關閉');
+    }
+    if (challengeEmailQueue) {
+      await challengeEmailQueue.close();
+      setChallengeEmailQueue(null);
+      console.log('✅ Challenge Email Queue 已關閉');
+    }
+
     // 關閉 Notification Workers
     if (notificationInAppWorker) {
       await closeNotificationInAppWorker(notificationInAppWorker);
@@ -419,14 +428,6 @@ async function gracefulShutdown(signal: string) {
       await socialNotificationQueue.close();
       console.log('✅ Social Notification Queue 已關閉');
     }
-    if (onboardingEmailWorker) {
-      await closeOnboardingEmailWorker(onboardingEmailWorker);
-      console.log('✅ Onboarding Email Worker 已關閉');
-    }
-    if (onboardingEmailQueue) {
-      await onboardingEmailQueue.close();
-      console.log('✅ Onboarding Email Queue 已關閉');
-    }
     if (emailWorker) {
       await closeEmailWorker(emailWorker);
       console.log('✅ Email Worker 已關閉');
@@ -443,9 +444,14 @@ async function gracefulShutdown(signal: string) {
       await tagRuleQueue.close();
       console.log('✅ Tag Rule Queue 已關閉');
     }
+    if (cohortStatWorker) await cohortStatWorker.close();
+    if (cohortStatQueue) await cohortStatQueue.close();
+    if (futureLetterWorker) await closeFutureLetterWorker(futureLetterWorker);
+    if (futureLetterQueue) await futureLetterQueue.close();
 
     // 關閉 BullMQ Redis 連線
     await closeQueueConnection();
+    disconnectRateLimitRedis();
     console.log('✅ BullMQ Redis 連線已關閉');
 
     // 關閉郵件服務

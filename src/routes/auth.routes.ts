@@ -15,7 +15,7 @@ import {
   authenticateGoogleCallback
 } from '../services/auth/oauth.service';
 import { validate } from '../middleware/validation.middleware';
-import { strictLimiter } from '../middleware/rate-limit.middleware';
+import { strictLimiter, authLimiter, tokenExchangeLimiter } from '../middleware/rate-limit.middleware';
 import {
   loginValidator,
   registerValidator,
@@ -34,6 +34,7 @@ import {
   appleSignInResponseSchema
 } from '../validators/auth.validators';
 import { apiSuccessResponseSchema } from '../validators/api-response.validators';
+import { createDevLoginRouter } from './dev-login.routes';
 
 const router = Router();
 
@@ -70,6 +71,22 @@ registry.registerPath({
     },
     400: { $ref: '#/components/responses/BadRequestError' },
     401: { $ref: '#/components/responses/UnauthorizedError' },
+    429: {
+      description: '同一 IP 的認證請求超過 10 次／15 分鐘（登入與註冊共用額度）',
+      headers: {
+        'Retry-After': { description: '重試前需等待的秒數', schema: { type: 'integer' } }
+      },
+      content: {
+        'application/json': {
+          schema: z.object({
+            success: z.literal(false),
+            message: z.string(),
+            error: z.literal('AUTH_RATE_LIMIT_EXCEEDED'),
+            retryAfter: z.literal(900)
+          })
+        }
+      }
+    },
     500: { $ref: '#/components/responses/InternalServerError' }
   }
 });
@@ -80,6 +97,7 @@ registry.registerPath({
  * 請求體：LoginRequest - 包含 email, password, rememberMe
  */
 router.post('/login',
+  authLimiter,
   validate(loginValidator, 'body'),
   authController.login
 );
@@ -129,6 +147,22 @@ registry.registerPath({
         }
       }
     },
+    429: {
+      description: '同一 IP 的認證請求超過 10 次／15 分鐘（登入與註冊共用額度）',
+      headers: {
+        'Retry-After': { description: '重試前需等待的秒數', schema: { type: 'integer' } }
+      },
+      content: {
+        'application/json': {
+          schema: z.object({
+            success: z.literal(false),
+            message: z.string(),
+            error: z.literal('AUTH_RATE_LIMIT_EXCEEDED'),
+            retryAfter: z.literal(900)
+          })
+        }
+      }
+    },
     500: { $ref: '#/components/responses/InternalServerError' }
   }
 });
@@ -139,6 +173,7 @@ registry.registerPath({
  * 請求體：RegisterRequest - 包含 username, email, password, confirmPassword, name
  */
 router.post('/register',
+  authLimiter,
   validate(registerValidator, 'body'),
   authController.register
 );
@@ -612,6 +647,7 @@ registry.registerPath({
  * 請求體：AppleSignInRequest - 包含 idToken, user (可選), nonce (可選)
  */
 router.post('/apple/token',
+  authLimiter,
   validate(appleSignInValidator, 'body'),
   authController.appleSignIn
 );
@@ -664,6 +700,22 @@ registry.registerPath({
     },
     400: { $ref: '#/components/responses/BadRequestError' },
     401: { $ref: '#/components/responses/UnauthorizedError' },
+    429: {
+      description: '同一 IP 的授權碼交換超過 60 次／1 分鐘（獨立於登入、註冊及 Apple 登入額度）',
+      headers: {
+        'Retry-After': { description: '重試前需等待的秒數', schema: { type: 'integer' } }
+      },
+      content: {
+        'application/json': {
+          schema: z.object({
+            success: z.literal(false),
+            message: z.string(),
+            error: z.literal('AUTH_RATE_LIMIT_EXCEEDED'),
+            retryAfter: z.literal(60)
+          })
+        }
+      }
+    },
     500: { $ref: '#/components/responses/InternalServerError' }
   }
 });
@@ -674,7 +726,15 @@ registry.registerPath({
  * 請求體：{ code: string }
  */
 router.post('/token',
+  tokenExchangeLimiter,
   authController.exchangeToken
 );
+
+// dev 環境測試登入（僅 NODE_ENV=dev／development 且 DEV_LOGIN_SECRET 已設時掛載；prod 為 404）
+const devLoginRouter = createDevLoginRouter();
+if (devLoginRouter) {
+  router.use(devLoginRouter);
+  console.log('🧪 dev-login 路由已掛載 - POST /api/v1/auth/dev-login（僅 dev 環境）');
+}
 
 export default router;

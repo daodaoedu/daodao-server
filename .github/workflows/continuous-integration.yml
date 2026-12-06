@@ -35,6 +35,9 @@ on:
         value: ${{ jobs.test.outputs.artifact-name }}
   # 手動觸發 CI 檢查
   workflow_dispatch:
+  # Nightly full regression on the default branch; this workflow never deploys.
+  schedule:
+    - cron: '15 1 * * *'
 
 # ===== 全域環境變數 =====
 # NODE_VERSION: 指定 Node.js 版本，確保開發和生產環境一致
@@ -44,7 +47,46 @@ env:
   NODE_VERSION: 20
   DOCKER_BUILDKIT: 1
 
+# Quality checks never need a write-capable repository token.
+permissions:
+  contents: read
+
 jobs:
+  workflow-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      backend: ${{ steps.select.outputs.backend }}
+      oauth: ${{ steps.select.outputs.oauth }}
+      schema: ${{ steps.select.outputs.schema }}
+      workflows: ${{ steps.select.outputs.workflows }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Select affected CI work
+      id: select
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: python3 .github/scripts/ci-selection.py --event "$EVENT_NAME" --base "$BASE_SHA" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+    - name: Validate CI selection
+      env:
+        PLAN_JSON: ${{ toJSON(steps.select.outputs) }}
+      run: python3 .github/scripts/check-ci-result.py plan
+    - uses: actions/setup-python@v5
+      if: steps.select.outputs.workflows == 'true'
+      with:
+        python-version: '3.11'
+    - name: Install workflow test dependency
+      if: steps.select.outputs.workflows == 'true'
+      run: python -m pip install PyYAML==6.0.2
+    - name: Test quality gate failure propagation
+      if: steps.select.outputs.workflows == 'true'
+      run: python -m unittest discover -s .github/scripts/__tests__ -p 'test_*.py' -v
+
   # ===== 主要測試與品質檢查階段 =====
   # 目的：執行完整的程式碼品質檢查流程
   # 包含項目：
@@ -55,8 +97,45 @@ jobs:
   # 輸出：generated-files artifact 供 CD workflow 使用
   # 運行環境：ubuntu-latest（穩定且快速）
   # =====================================
-  test:
+  backend:
+    needs: workflow-tests
+    if: needs.workflow-tests.outputs.backend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: daodao_test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --label io.daodao.local-tests=${{ github.run_id }}-${{ github.run_attempt }}-oauth
+          --health-cmd "pg_isready -U test -d daodao_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --label io.daodao.local-tests=${{ github.run_id }}-${{ github.run_attempt }}-oauth
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mailpit:
+        image: ${{ needs.workflow-tests.outputs.oauth == 'true' && 'axllent/mailpit:v1.29.0' || '' }}
+        options: >-
+          --label io.daodao.local-tests=${{ github.run_id }}-${{ github.run_attempt }}-oauth
+        ports:
+          - 127.0.0.1:1025:1025
+          - 127.0.0.1:8025:8025
+    env:
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/daodao_test
     outputs:
       artifact-name: generated-files-${{ github.sha }}
     steps:
@@ -68,7 +147,24 @@ jobs:
       - name: Checkout code (shallow)
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 1
+
+      - name: Read shared test database configuration
+        id: test-db
+        run: python3 .github/scripts/test-database-config.py >> "$GITHUB_OUTPUT"
+
+      - name: Checkout database schema for integration tests
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.test-db.outputs.storage_repository }}
+          ref: ${{ steps.test-db.outputs.storage_ref }}
+          path: _storage
+          token: ${{ secrets.GIT_HUB_ACCESS_TOKEN }}
+          persist-credentials: false
+
+      - name: Initialize disposable integration database
+        run: bash .github/scripts/init-test-database.sh "${{ job.services.postgres.id }}" "_storage/${{ steps.test-db.outputs.schema_directory }}"
 
       # ===== Node.js 環境設定 =====
       # 設定指定版本的 Node.js 環境
@@ -153,22 +249,47 @@ jobs:
       - name: Generate Prisma Client and OpenAPI types
         run: pnpm run types:generate
 
-      # ===== 並行品質檢查 =====
-      # 同時執行多個檢查項目以節省時間：
+      # ===== 品質檢查 =====
+      # 依序執行檢查，避免三個 Node.js 程序同時競爭記憶體：
       # 1. typecheck：TypeScript 類型檢查
       # 2. lint：ESLint 代碼品質和風格檢查
       # 3. test：Jest 單元測試執行
-      # 
+      #
       # & 符號：背景執行命令
-      # wait：等待所有背景任務完成
+      # 逐一 wait PID，收集退出碼並等待所有背景任務完成
       # 任何一個檢查失敗都會導致整個步驟失敗
       # ========================
+      - name: Test local integration runner
+        run: pnpm run test:runner
+
       - name: Run checks in parallel
+        shell: bash
         run: |
           pnpm run typecheck &
+          typecheck_pid=$!
           pnpm run lint &
+          lint_pid=$!
           pnpm test &
-          wait
+          test_pid=$!
+          check_result=0
+          wait "$typecheck_pid" || check_result=1
+          wait "$lint_pid" || check_result=1
+           wait "$test_pid" || check_result=1
+           exit "$check_result"
+
+      - name: Run OAuth integration tests
+        if: needs.workflow-tests.outputs.oauth == 'true'
+        env:
+          OAUTH_INTEGRATION_TEST: '1'
+          OAUTH_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+          OAUTH_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+          OAUTH_TEST_SMTP_PORT: '1025'
+          OAUTH_TEST_MAILPIT_URL: http://127.0.0.1:8025
+          OAUTH_TEST_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}-oauth
+          OAUTH_TEST_POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
+          OAUTH_TEST_REDIS_CONTAINER_ID: ${{ job.services.redis.id }}
+          OAUTH_TEST_MAILPIT_CONTAINER_ID: ${{ job.services.mailpit.id }}
+        run: pnpm run test:oauth:integration
 
       # ===== 生成文件上傳 =====
       # 目的：將生成的類型文件上傳為 artifact
@@ -189,34 +310,11 @@ jobs:
             openapi.json
           retention-days: 1
 
-  # ===== CI 成功通知階段 =====
-  # 目的：向團隊 Discord 頻道發送 CI 檢查成功通知
-  # 執行條件：只在 test job 成功完成時執行
-  # 通知內容：
-  #   - 倉庫資訊、分支名稱、提交者
-  #   - 提交 SHA 和連結
-  #   - 綠色成功標識
-  # 依賴：需要 test job 完成
-  # ==============================
-  notify-success:
-    runs-on: ubuntu-latest
-    needs: test
-    if: success()
-    steps:
-      # ===== Discord 成功通知發送 =====
-      # 收集 GitHub 上下文資訊：
-      #   - github.actor：觸發者用戶名
-      #   - github.repository：倉庫全名
-      #   - github.ref_name：分支名稱
-      #   - github.sha：完整提交 SHA
-      # 
-      # 通知格式：
-      #   - 使用 Discord Webhook 發送富文本訊息
-      #   - 綠色 embed（color: 3066993）表示成功
-      #   - 包含倉庫、分支、作者等關鍵資訊
-      #   - 提供提交連結便於查看變更
-      # ================================
+      # 成功通知併入 test job 的最後一步：獨立 job 每次至少計費 1 分鐘（10 月約 100 分鐘）。
+      # continue-on-error：Discord 失敗不能讓 required check `test` 變紅
       - name: Send CI Success Notification
+        if: success()
+        continue-on-error: true
         run: |
           AUTHOR="${{ github.actor }}"
           REPO="${{ github.repository }}"
@@ -238,6 +336,25 @@ jobs:
             }]
           }" ${{ secrets.DISCORD_WEBHOOK_URL }}
 
+  # Stable required gate: planned skips pass; missing plans and failed workers do not.
+  test:
+    needs:
+    - workflow-tests
+    - backend
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      artifact-name: ${{ needs.backend.outputs.artifact-name }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - name: Validate selected CI results
+      env:
+        NEEDS_JSON: ${{ toJSON(needs) }}
+      run: python3 .github/scripts/check-ci-result.py test
+
   # ===== CI 失敗通知階段 =====
   # 目的：向團隊 Discord 頻道發送 CI 檢查失敗警告
   # 執行條件：只在 test job 失敗時執行
@@ -249,6 +366,7 @@ jobs:
   # ==============================
   notify-failure:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: test
     if: failure()
     steps:

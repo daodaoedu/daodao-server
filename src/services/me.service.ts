@@ -24,6 +24,7 @@ import {
   createPaginatedResponse
 } from '../utils/response-helper';
 import { calculatePagination } from '../utils/pagination-helper';
+import { PROGRAM_KINDS } from '../constants/program-kind';
 import { z } from 'zod';
 import {
   MePracticesQueryParams,
@@ -35,6 +36,39 @@ import {
   myPreferencesApiResponseSchema,
   updatePreferencesApiResponseSchema
 } from '../validators/me.validators';
+
+type PracticeCohortFields = Pick<MyPracticeItem, 'cohortId' | 'cohortStartDate' | 'cohortEndDate' | 'isChallenge'>;
+
+const NO_COHORT: PracticeCohortFields = { cohortId: null, cohortStartDate: null, cohortEndDate: null, isChallenge: false };
+
+const toDateString = (date: Date): string => date.toISOString().split('T')[0];
+
+/**
+ * 首頁 Your Day 依所屬 cohort 決定實踐的顯示期間與打卡入口（daodao#569）：
+ * 一次查出這批實踐的 cohort 起訖日與 program 種類，以 external_id 對照。
+ */
+const getPracticeCohortFields = async (userId: number, practiceIds: string[]): Promise<Map<string, PracticeCohortFields>> => {
+  // external_id 為 null 的舊資料在列表中是空字串，不能拿去查 UUID 欄位
+  const externalIds = practiceIds.filter(id => id.length > 0);
+  if (externalIds.length === 0) return new Map();
+  const rows = await prisma.practices.findMany({
+    where: { user_id: userId, external_id: { in: externalIds }, cohort_id: { not: null } },
+    select: {
+      external_id: true,
+      cohort_id: true,
+      cohorts: { select: { start_date: true, end_date: true, program: { select: { kind: true } } } }
+    }
+  });
+  return new Map(rows.flatMap(({ external_id: externalId, cohort_id: cohortId, cohorts: cohort }): [string, PracticeCohortFields][] =>
+    externalId && cohortId !== null && cohort
+      ? [[externalId, {
+        cohortId,
+        cohortStartDate: toDateString(cohort.start_date),
+        cohortEndDate: toDateString(cohort.end_date),
+        isChallenge: cohort.program.kind === PROGRAM_KINDS.CHALLENGE
+      }]]
+      : []));
+};
 
 /**
  * Get user's practices with filtering and pagination
@@ -56,10 +90,15 @@ const getMyPractices = async (userId: number, params: MePracticesQueryParams): P
       throw new Error('Failed to fetch practices');
     }
 
-    // Transform to match MyPracticeItem interface (排除 user, stats, checkIns)
+    const cohortFieldsByPracticeId = await getPracticeCohortFields(userId, result.data.map(practice => practice.id));
+
+    // Transform to match MyPracticeItem interface（排除 user、checkIns 與 stats 中尚未實作的欄位，
+    // 只帶出有真實資料的 viewCount / commentCount）
     const practices: MyPracticeItem[] = result.data.map(practice => ({
       id: practice.id,
       title: practice.title,
+      // 燈塔場次實踐：前端「我的」列表據此不顯示草稿、打卡前先啟用（daodao#544）
+      isCohortPractice: practice.isCohortPractice,
       practiceAction: practice.practiceAction,
       startDate: practice.startDate,
       endDate: practice.endDate,
@@ -79,7 +118,10 @@ const getMyPractices = async (userId: number, params: MePracticesQueryParams): P
       themeColor: practice.themeColor,
       createdAt: practice.createdAt,
       updatedAt: practice.updatedAt,
-      tags: practice.tags
+      tags: practice.tags,
+      viewCount: practice.stats.viewCount,
+      commentCount: practice.stats.commentCount,
+      ...(cohortFieldsByPracticeId.get(practice.id) ?? NO_COHORT)
     }));
 
     loggerService.info('User practices retrieved', { 
@@ -479,7 +521,7 @@ const getMyLearningFootprints = async (
 // Helper functions
 
 const getPracticesByCategory = async (userId: number, includeArchived: boolean): Promise<Array<{ category: string; count: number; avgProgress: number }>> => {
-  const where: Record<string, unknown> = { user_id: userId };
+  const where: Record<string, unknown> = { user_id: userId, deleted_at: null };
   if (!includeArchived) {
     where.status = { not: 'archived' };
   }
@@ -565,6 +607,7 @@ const getProgressStats = async (userId: number): Promise<{ averageProgress: numb
     where: {
       user_id: userId,
       practices: {
+        deleted_at: null,
         status: { not: 'archived' }
       }
     }
@@ -574,6 +617,7 @@ const getProgressStats = async (userId: number): Promise<{ averageProgress: numb
   const practiceCount = await prisma.practices.count({
     where: {
       user_id: userId,
+      deleted_at: null,
       status: { not: 'archived' }
     }
   });

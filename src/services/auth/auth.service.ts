@@ -4,6 +4,7 @@
  */
 
 import { prisma } from '../database/prisma.service';
+import { Prisma } from '../../../generated/prisma';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { jwtService } from '../jwt.service';
@@ -16,8 +17,7 @@ import { createSuccessResponse } from '../../utils/response-helper';
 import { ApiResponse } from '../../types/api-response.types';
 import { userService } from '../user.service';
 import { loggerService } from '../logging/logger.service';
-import { onboardingService } from '../onboarding.service';
-import { deriveUserSource } from '../../utils/onboarding-source';
+import { sendWelcomeEmailInBackground } from '../email/welcome-email.service';
 
 /**
  * 根據 email 查找用戶及其聯絡資訊
@@ -52,6 +52,31 @@ export const findUserByEmail = async (email: string): Promise<ApiResponse<{ cont
   return createSuccessResponse(result);
 };
 
+/** Resolve Google accounts by stable provider subject; Email alone cannot link legacy identities. */
+export const findUserByGoogleIdentity = async (googleId: string, email: string) => {
+  const accounts = await prisma.users.findMany({
+    where: { contacts: { google_id: googleId } },
+    take: 2,
+    include: {
+      contacts: true,
+      roles: true,
+      user_positions: { include: { position: true } }
+    }
+  });
+  if (accounts.length > 1) throw new ConflictError('此 Google 身分對應多個帳號，請先確認帳號資料');
+  const user = accounts[0];
+  if (user) return createSuccessResponse({ contact: user.contacts, user });
+  const collision = await prisma.users.findFirst({
+    where: { OR: [
+      { verified_login_email: { equals: email, mode: 'insensitive' } },
+      { contacts: { email: { equals: email, mode: 'insensitive' } } }
+    ] },
+    select: { id: true }
+  });
+  if (collision) throw new ConflictError('此 Email 已有帳號，需由島島確認登入身分');
+  return createSuccessResponse(null);
+};
+
 /**
  * 根據 Google ID 查找或創建臨時用戶
  * @returns 包含 user 和 isNewUser 標記的回應
@@ -78,20 +103,40 @@ export const findOrCreateTempUser = async (profile: {
     });
 
     if (existingByEmail) {
+      // 另一個相同 Google 身分的登入可能已在兩次查詢之間完成建立。
+      if (existingByEmail.google_id === googleId) {
+        return createSuccessResponse({ user: existingByEmail, isNewUser: false });
+      }
       throw new ConflictError('此電子郵件已被使用');
     }
 
-    // 創建新的臨時用戶
-    tempUser = await prisma.temp_users.create({
-      data: {
-        google_id: googleId,
-        email,
-        name,
-        photo_url: photoUrl
+    try {
+      tempUser = await prisma.temp_users.create({
+        data: {
+          google_id: googleId,
+          email,
+          name,
+          photo_url: photoUrl
+        }
+      });
+      isNewUser = true;
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+        throw error;
       }
-    });
+      const target = error.meta?.target;
+      if (!Array.isArray(target) || target.length !== 1 || !['google_id', 'email'].includes(target[0])) {
+        throw error;
+      }
 
-    isNewUser = true;
+      // 唯一鍵競爭只能依穩定的 Google 身分重讀，不能依 email 登入其他帳號。
+      tempUser = await prisma.temp_users.findFirst({ where: { google_id: googleId } });
+      if (!tempUser) {
+        const emailCollision = await prisma.temp_users.findFirst({ where: { email } });
+        if (emailCollision) throw new ConflictError('此電子郵件已被使用');
+        throw error;
+      }
+    }
   }
 
   return createSuccessResponse({ user: tempUser, isNewUser });
@@ -154,6 +199,10 @@ export const findOrCreateTempUserFromApple = async (profile: {
     });
 
     if (existingByEmail) {
+      // 另一個相同 Apple 身分的登入可能已在兩次查詢之間完成建立。
+      if (existingByEmail.apple_id === appleId) {
+        return createSuccessResponse(existingByEmail);
+      }
       // 如果 email 已存在但沒有 Apple ID，更新 Apple ID
       if (!existingByEmail.apple_id) {
         tempUser = await prisma.temp_users.update({
@@ -165,14 +214,32 @@ export const findOrCreateTempUserFromApple = async (profile: {
       }
     } else {
       // 創建新的臨時用戶
-      tempUser = await prisma.temp_users.create({
-        data: {
-          apple_id: appleId,
-          email,
-          name,
-          photo_url: photoUrl
+      try {
+        tempUser = await prisma.temp_users.create({
+          data: {
+            apple_id: appleId,
+            email,
+            name,
+            photo_url: photoUrl
+          }
+        });
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+          throw error;
         }
-      });
+        const target = error.meta?.target;
+        if (!Array.isArray(target) || target.length !== 1 || !['apple_id', 'email'].includes(target[0])) {
+          throw error;
+        }
+
+        // 唯一鍵競爭只能依穩定的 Apple 身分重讀，不能依 email 登入其他帳號。
+        tempUser = await prisma.temp_users.findFirst({ where: { apple_id: appleId } });
+        if (!tempUser) {
+          const emailCollision = await prisma.temp_users.findFirst({ where: { email } });
+          if (emailCollision) throw new ConflictError('此電子郵件已被使用');
+          throw error;
+        }
+      }
     }
   }
 
@@ -270,16 +337,9 @@ export const createUserFromAppleOAuth = async (profile: {
     return createdUser;
   });
 
-  // 建立 Onboarding 記錄（非阻塞，內部會觸發 L0 歡迎信）
+  // Apple 登入無 email 驗證步驟，建立用戶後直接寄歡迎信（非阻塞）
   if (newUser) {
-    onboardingService
-      .createOnboarding(newUser.id, deriveUserSource(null, false))
-      .catch((err: unknown) =>
-        loggerService.warn('Failed to create onboarding record for Apple OAuth user', {
-          userId: newUser.id,
-          error: err instanceof Error ? err.message : String(err),
-        })
-      );
+    sendWelcomeEmailInBackground(newUser.id, 'apple-oauth');
   }
 
   return createSuccessResponse(newUser);
@@ -518,8 +578,10 @@ export const updateLastLogin = async (
  * 驗證用戶郵件
  */
 export const verifyUserEmail = async (userId: number): Promise<ApiResponse<{ success: boolean }>> => {
-  await prisma.users.update({
-    where: { id: userId },
+  // 只在 verified=false 時更新：同一 token 的 POST/GET 併發只會有一個拿到 count=1，
+  // 呼叫端據此決定是否寄歡迎信（取代舊 onboarding queue 的 L0-<userId> jobId 冪等）
+  const { count } = await prisma.users.updateMany({
+    where: { id: userId, verified: false },
     data: {
       verified: true,
       verified_at: new Date(),
@@ -527,7 +589,7 @@ export const verifyUserEmail = async (userId: number): Promise<ApiResponse<{ suc
     }
   });
 
-  return createSuccessResponse({ success: true });
+  return createSuccessResponse({ success: count > 0 });
 };
 
 /**
@@ -570,6 +632,7 @@ export const isUserActive = async (userId: number): Promise<ApiResponse<boolean>
 };
 
 export const authService = {
+  findUserByGoogleIdentity,
   findUserByEmail,
   findOrCreateTempUser,
   createUserFromOAuth,

@@ -3,6 +3,8 @@
  */
 
 // 連線
+export { COHORT_STAT_QUEUE_NAME, createCohortStatQueue, registerCohortStatJobs, type CohortStatJobData } from './cohort-stat.queue';
+export { createCohortStatWorker, processCohortStatJob } from './cohort-stat.worker';
 export {
   createQueueConnection,
   getQueueConnection,
@@ -48,6 +50,24 @@ export {
   getPracticeStatusQueue,
   type PracticeStatusJobData
 } from './practice-status.queue';
+
+// Challenge Email Queue（共同挑戰信件節點）
+export {
+  CHALLENGE_EMAIL_QUEUE_NAME,
+  createChallengeEmailQueue,
+  registerChallengeEmailScheduledJobs,
+  enqueueChallengeWelcomeEmail,
+  setChallengeEmailQueue,
+  getChallengeEmailQueue,
+  type ChallengeEmailJobData
+} from './challenge-email.queue';
+
+// Challenge Email Worker
+export {
+  createChallengeEmailWorker,
+  closeChallengeEmailWorker,
+  type ChallengeEmailWorkerOptions
+} from './challenge-email.worker';
 
 // Practice Status Worker
 export {
@@ -108,23 +128,6 @@ export {
   closeSocialNotificationWorker,
   type SocialNotificationWorkerOptions,
 } from './social-notification.worker';
-
-// Onboarding Email Queue
-export {
-  ONBOARDING_EMAIL_QUEUE_NAME,
-  createOnboardingEmailQueue,
-  setOnboardingEmailQueue,
-  getOnboardingEmailQueue,
-  enqueueOnboardingEmail,
-  enqueueOnboardingL0Email,
-  enqueueNextSequenceEmail,
-} from './onboarding-email.queue';
-
-// Onboarding Email Worker
-export {
-  createOnboardingEmailWorker,
-  closeOnboardingEmailWorker,
-} from './onboarding-email.worker';
 
 // Email Trigger Queue（觸發式信件掃描）
 export {
@@ -243,3 +246,19 @@ export {
   closeEmailWorker,
   type EmailWorkerOptions,
 } from './email.worker';
+
+export {
+  FUTURE_LETTER_QUEUE_NAME,
+  createFutureLetterQueue,
+  setFutureLetterQueue,
+  getFutureLetterQueue,
+  scheduleFutureLetterDelivery,
+  removeFutureLetterJob,
+  type FutureLetterJobData,
+} from './future-letter.queue';
+
+export {
+  createFutureLetterWorker,
+  closeFutureLetterWorker,
+  processFutureLetterJob,
+} from './future-letter.worker';

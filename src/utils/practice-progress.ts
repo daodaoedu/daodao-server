@@ -6,7 +6,7 @@
  * - 首次打卡：+30%（共 50%）
  * - 後續打卡：50% / (最低目標 - 1)
  * - 達成最低目標：強制 100%
- * - 可超過 100%
+ * - 可超過 100%，上限 999%（MAX_PROGRESS，欄位 DECIMAL(5,2)）
  *
  * @see docs/practice-mvp/backend-implementation-plan.md
  */
@@ -55,6 +55,14 @@ export const FIRST_CHECKIN_PROGRESS = 50;
 export const COMPLETED_PROGRESS = 100;
 
 /**
+ * 進度上限（daodao#372）
+ *
+ * practices.progress_percentage 是 DECIMAL(5,2)，最大 999.99；超過會讓寫入失敗（Postgres 22003）。
+ * 取整數 999 而非 999.99：前端進度環與 App 以 Math.round 顯示，999.99 會顯示成「1000%」。
+ */
+export const MAX_PROGRESS = 999;
+
+/**
  * 計算最低目標打卡次數
  *
  * 公式：Math.ceil(週數 × 每週最少打卡天數)
@@ -91,7 +99,7 @@ export function calculateMinTargetCheckIns(config: PracticeProgressConfig): numb
  * 2. 首次打卡：50%（+30%）
  * 3. 後續打卡：每次 +50% / (最低目標 - 1)
  * 4. 達成最低目標：100%
- * 5. 可超過 100%
+ * 5. 可超過 100%，上限 MAX_PROGRESS（999%）
  *
  * @param config 實踐配置
  * @param checkInCount 當前打卡次數（含本次）
@@ -110,8 +118,9 @@ export function calculateProgress(
   if (checkInCount === 0) {
     // 尚未打卡
     percentage = INITIAL_PROGRESS;
-  } else if (isFirstCheckIn) {
+  } else if (isFirstCheckIn && !hasReachedMinTarget) {
     // 首次打卡：直接跳到 50%
+    // 最低目標只有 1 次時首次打卡即達標，交給下方「達成最低目標」分支給 100%（daodao#378）
     percentage = FIRST_CHECKIN_PROGRESS;
   } else if (hasReachedMinTarget) {
     // 達成或超過最低目標
@@ -135,8 +144,8 @@ export function calculateProgress(
     percentage = FIRST_CHECKIN_PROGRESS + remainingCheckIns * percentagePerCheckIn;
   }
 
-  // 四捨五入到小數點後兩位
-  percentage = Math.round(percentage * 100) / 100;
+  // 四捨五入到小數點後兩位，並封頂避免超出欄位精度
+  percentage = Math.min(Math.round(percentage * 100) / 100, MAX_PROGRESS);
 
   return {
     percentage,
@@ -161,6 +170,26 @@ export function calculateRemainingCheckIns(
   const minTargetCheckIns = calculateMinTargetCheckIns(config);
   const remaining = minTargetCheckIns - currentCheckIns;
   return Math.max(remaining, 0);
+}
+
+const MS_PER_DAY = 86_400_000;
+
+/**
+ * 進度／期間計算用的實踐天數。
+ * duration_days 有值就用；為 null 但有起訖日時用含頭尾天數——共同挑戰期間超過 91 天時
+ * duration_days 依 practices CHECK（1–91，migration 092）留 null，不可退回預設天數，否則 100 天挑戰 14 次就 100%（daodao#295）。
+ * 兩者都沒有（或起訖日顛倒）才用呼叫端原本的預設值。
+ */
+export function resolveProgressDurationDays(
+  practice: { duration_days?: number | null; start_date?: Date | null; end_date?: Date | null },
+  fallbackDays: number
+): number {
+  if (practice.duration_days) return practice.duration_days;
+  if (practice.start_date && practice.end_date) {
+    const days = Math.round((practice.end_date.getTime() - practice.start_date.getTime()) / MS_PER_DAY) + 1;
+    if (days >= 1) return days;
+  }
+  return fallbackDays;
 }
 
 /**

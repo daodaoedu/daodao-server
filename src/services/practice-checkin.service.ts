@@ -6,9 +6,13 @@
  */
 
 import { Prisma } from '../../generated/prisma';
+import { recordCohortParticipation } from './cohort-activation-evidence.service';
 import { prisma } from './database/prisma.service';
+import { today as taipeiToday } from './cohort-run-state';
+import { isCoachResourceLockActive } from '../utils/coach-resource-lock';
+import { assertLighthouseCheckinAllowed, canReadPrivateLighthousePractice, canReadLighthouseDraftPractice, isLighthouseCohort } from './cohort-acl.service';
 import { loggerService } from './logging/logger.service';
-import { ConflictError, NotFoundError, ForbiddenError, InternalServerError, BadRequestError } from '../middleware/error.middleware';
+import { AppError, ConflictError, NotFoundError, ForbiddenError, InternalServerError, BadRequestError } from '../middleware/error.middleware';
 import {
   CheckInEntity,
   CheckInResponseWithEncouragement,
@@ -31,6 +35,7 @@ import {
 import { calculatePagination } from '../utils/pagination-helper';
 import {
   calculateProgress,
+  resolveProgressDurationDays,
   type PracticeProgressConfig
 } from '../utils/practice-progress';
 import {
@@ -41,7 +46,9 @@ import {
 } from '../utils/practice-status';
 import { enqueuePracticeEmail } from '../queues';
 import { setEntityTags } from './tag.service';
-import { MS_PER_DAY } from '../utils/date-utils';
+import { recordView as trackView } from './view-tracking.service';
+import { MS_PER_DAY, inclusiveEndDate } from '../utils/date-utils';
+import { assertChallengeCheckinAllowed, isChallengeCohort } from './challenge-acl.service';
 import { notificationEventService } from './notification-event.service';
 import { NOTIFICATION_TYPES } from '../constants/notification-type';
 
@@ -75,7 +82,7 @@ export async function createCheckIn(
   userId: number
 ): Promise<ApiSuccessResponse<CheckInResponseWithEncouragement>> {
   try {
-    // 驗證實踐存在且屬於使用者
+    // 驗證實踐存在、未刪除且屬於使用者。ID 轉換時已排除刪除的實踐，但移除成員可能在轉換後才提交，這裡再擋一次
     const practice = await prismaClient.practices.findUnique({
       where: {
         id: practiceId,
@@ -83,7 +90,7 @@ export async function createCheckIn(
       }
     });
 
-    if (!practice) {
+    if (!practice || practice.deleted_at !== null) {
       throw new NotFoundError('實踐不存在或沒有權限');
     }
 
@@ -96,8 +103,13 @@ export async function createCheckIn(
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);
 
-    // 取得實踐配置用於進度計算
-    const durationDays = (practice as { duration_days?: number }).duration_days || 14;
+    // 共同挑戰為固定時段：開始日前不可打卡，也不做提早打卡的日期位移
+    assertChallengeCheckinAllowed(await isChallengeCohort(practice.cohort_id), practice.start_date, today);
+    // 燈塔場次實踐的期間由場次設定：開始日前不可打卡，也不位移開始日（daodao#544）
+    assertLighthouseCheckinAllowed(isCoachResourceLockActive(practice) && await isLighthouseCohort(practice.cohort_id), practice.start_date, taipeiToday());
+
+    // 取得實踐配置用於進度計算（duration_days 為 null 時改用起訖日天數，見 resolveProgressDurationDays）
+    const durationDays = resolveProgressDurationDays(practice, 14);
     const progressConfig: PracticeProgressConfig = {
       frequencyMinDays: (practice as { frequency_min_days?: number }).frequency_min_days || 1,
       frequencyMaxDays: (practice as { frequency_max_days?: number }).frequency_max_days || 7,
@@ -106,6 +118,30 @@ export async function createCheckIn(
 
     // 使用交易確保資料一致性，避免 race condition
     const { checkIn, isFirstCheckIn, progressResult, newStatus, streakInfo, newCheckInCount } = await prismaClient.$transaction(async (tx) => {
+      // 期內實踐只允許目前仍在期內的成員打卡，不信任前端傳入的 practice ID 作為授權依據（f2e#1194）。
+      // 鎖序與移除／退出成員（cohort-membership.service：先更新 practices 再更新 enrollment）相同，避免死結：
+      // 先 FOR UPDATE 鎖實踐並重讀狀態，再 FOR SHARE 鎖 enrollment。
+      // 移除先提交 → 這裡讀不到實踐或 joined；退出先提交 → 實踐已轉個人，照個人實踐打卡；這裡先鎖 → 對方等打卡提交。
+      // 個人實踐不會再被掛回期，不需要鎖。
+      if (practice.cohort_id) {
+        const [lockedPractice] = await tx.$queryRaw<{ cohort_id: number | null }[]>`
+          SELECT cohort_id FROM practices
+          WHERE id = ${practiceId} AND user_id = ${userId} AND deleted_at IS NULL
+          FOR UPDATE`;
+        if (!lockedPractice) {
+          throw new NotFoundError('實踐不存在或沒有權限');
+        }
+        if (lockedPractice.cohort_id) {
+          const joined = await tx.$queryRaw<{ id: number }[]>`
+            SELECT id FROM cohort_enrollments
+            WHERE cohort_id = ${lockedPractice.cohort_id} AND user_id = ${userId} AND status = 'joined'
+            FOR SHARE`;
+          if (joined.length === 0) {
+            throw new ForbiddenError('你已不是本期成員，無法打卡');
+          }
+        }
+      }
+
       // 在 transaction 內查詢打卡數量，確保原子性
       const currentCheckInCount = await tx.practice_checkins.count({
         where: {
@@ -156,8 +192,7 @@ export async function createCheckIn(
             practiceUpdateData.start_date = today;
 
             // 從 start_date + duration_days 重新計算 end_date（而非減法位移）
-            const newEndDate = new Date(today);
-            newEndDate.setUTCDate(newEndDate.getUTCDate() + durationDays - 1);
+            const newEndDate = inclusiveEndDate(today, durationDays);
             practiceUpdateData.end_date = newEndDate;
 
             loggerService.info('Practice dates shifted due to early check-in', {
@@ -191,6 +226,8 @@ export async function createCheckIn(
           }
         }
       });
+
+      if (practice.cohort_id) await recordCohortParticipation(tx, userId, practice.cohort_id, txCheckIn.id);
 
       // 更新實踐進度和狀態
       await tx.practices.update({
@@ -230,6 +267,7 @@ export async function createCheckIn(
       imageUrls: checkIn.image_urls || [],
       ogImageUrl: checkIn.og_image_url ?? null,
       tags,
+      viewCount: 0, // 剛建立的打卡尚無瀏覽紀錄
       createdAt: checkIn.created_at?.toISOString() || new Date().toISOString(),
       updatedAt: checkIn.updated_at?.toISOString(),
       // 擴展欄位
@@ -441,16 +479,18 @@ export async function createCheckInWithImages(
  * 取得簽到記錄列表
  *
  * 存取規則：
- * - 草稿狀態(draft)的實踐：僅擁有者可查看打卡紀錄
- * - 其他狀態的實踐：所有人皆可查看打卡紀錄
- * - 已刪除的實踐：不可查看
+ * - 不存在或已刪除的實踐：404
+ * - 草稿狀態(draft)的實踐：擁有者可讀；同組織管理者可讀保留期內已加入學員的燈塔草稿
+ * - privacy_status = private：擁有者可看；燈塔同場已加入學員與組織成員在保留期限內亦可看，其他人 403
+ * - privacy_status = delayed：實踐完成前僅擁有者可查看，其他人 403
+ * - 其他情況：所有人皆可查看打卡紀錄
  */
 export async function getCheckIns(practiceId: number, params: CheckInQueryParams, requestUserId?: number): Promise<PaginatedApiResponse<CheckInEntity>> {
   try {
     // 驗證實踐存在且未被刪除
     const practice = await prismaClient.practices.findUnique({
       where: { id: practiceId },
-      select: { id: true, user_id: true, status: true, deleted_at: true, privacy_status: true }
+      select: { id: true, user_id: true, status: true, deleted_at: true, privacy_status: true, cohort_id: true }
     });
 
     if (!practice || practice.deleted_at !== null) {
@@ -459,15 +499,17 @@ export async function getCheckIns(practiceId: number, params: CheckInQueryParams
 
     const isOwner = practice.user_id === requestUserId;
 
-    // 草稿狀態僅允許擁有者查看打卡紀錄
-    if (practice.status === 'draft' && !isOwner) {
+    const canReadAsDraftManager = practice.status === 'draft' && !isOwner
+      && await canReadLighthouseDraftPractice(practice, requestUserId);
+    if (practice.status === 'draft' && !isOwner && !canReadAsDraftManager) {
       throw new ForbiddenError('沒有權限查看此實踐的打卡紀錄');
     }
 
-    // 隱私過濾：private 僅擁有者可看；delayed 未完成前僅擁有者可看
+    // private 允許燈塔同場成員；delayed 未完成前仍僅擁有者可看
     if (!isOwner) {
       const privacyStatus = practice.privacy_status ?? 'public';
-      if (privacyStatus === 'private') {
+      if (privacyStatus === 'private' && !canReadAsDraftManager
+        && !await canReadPrivateLighthousePractice(practice, requestUserId)) {
         throw new ForbiddenError('此實踐為私人，無法查看打卡紀錄');
       }
       if (privacyStatus === 'delayed' && practice.status !== 'completed') {
@@ -509,7 +551,8 @@ export async function getCheckIns(practiceId: number, params: CheckInQueryParams
         where,
         skip,
         take,
-        orderBy: { checkin_date: 'desc' },
+        // checkin_date 是 DATE，同日多筆需 id 當第二鍵，offset 分頁才穩定
+        orderBy: [{ checkin_date: 'desc' }, { id: 'desc' }],
         include: {
           practices: {
             select: {
@@ -521,26 +564,40 @@ export async function getCheckIns(practiceId: number, params: CheckInQueryParams
       prismaClient.practice_checkins.count({ where })
     ]);
 
-    // 批量獲取所有打卡記錄的標籤
+    // 批量獲取所有打卡記錄的標籤與瀏覽數
     const checkInIds = checkIns.map(c => c.id);
     const entityTagsMap = new Map<number, string[]>();
+    const viewCountMap = new Map<number, number>();
 
     if (checkInIds.length > 0) {
-      const entityTags = await prismaClient.entity_tags.findMany({
-        where: {
-          entity_type: CHECKIN_ENTITY_TYPE,
-          entity_id: { in: checkInIds }
-        },
-        include: {
-          tags: true
-        }
-      });
+      const [entityTags, viewStats] = await Promise.all([
+        prismaClient.entity_tags.findMany({
+          where: {
+            entity_type: CHECKIN_ENTITY_TYPE,
+            entity_id: { in: checkInIds }
+          },
+          include: {
+            tags: true
+          }
+        }),
+        prismaClient.entity_stats.findMany({
+          where: {
+            entity_type: CHECKIN_ENTITY_TYPE,
+            entity_id: { in: checkInIds }
+          },
+          select: { entity_id: true, view_count: true }
+        })
+      ]);
 
       // 建立 checkInId -> tags[] 的映射
       for (const et of entityTags) {
         const existing = entityTagsMap.get(et.entity_id) || [];
         existing.push(et.tags.name);
         entityTagsMap.set(et.entity_id, existing);
+      }
+
+      for (const stat of viewStats) {
+        viewCountMap.set(stat.entity_id, stat.view_count);
       }
     }
 
@@ -554,6 +611,7 @@ export async function getCheckIns(practiceId: number, params: CheckInQueryParams
       imageUrls: checkIn.image_urls || [],
       ogImageUrl: checkIn.og_image_url ?? null,
       tags: entityTagsMap.get(checkIn.id) || [],
+      viewCount: viewCountMap.get(checkIn.id) ?? 0,
       createdAt: checkIn.created_at?.toISOString() || new Date().toISOString(),
       updatedAt: checkIn.updated_at?.toISOString()
     }));
@@ -576,9 +634,36 @@ export async function getCheckIns(practiceId: number, params: CheckInQueryParams
     );
 
   } catch (error) {
+    // 已分類的錯誤（404／403）原樣拋出，只有未預期錯誤才包成 500
+    if (error instanceof AppError) {
+      throw error;
+    }
     loggerService.error('Failed to retrieve check-ins', { practiceId, error });
     throw new InternalServerError('取得簽到記錄失敗');
   }
+}
+
+/**
+ * 記錄一次打卡紀錄的瀏覽事件（同一使用者對同一筆打卡 24h 內去重）。
+ *
+ * @param practiceId 打卡所屬的實踐 ID
+ * @param checkInId  打卡紀錄 ID
+ * @param userId     瀏覽者 ID
+ * @returns 該打卡目前的累計瀏覽數
+ */
+export async function recordCheckInView(practiceId: number, checkInId: number, userId: number): Promise<ApiSuccessResponse<{ viewCount: number }>> {
+  const checkIn = await prismaClient.practice_checkins.findFirst({
+    where: { id: checkInId, practice_id: practiceId },
+    select: { id: true }
+  });
+
+  if (!checkIn) {
+    throw new NotFoundError('打卡紀錄不存在');
+  }
+
+  const viewCount = await trackView(CHECKIN_ENTITY_TYPE, checkIn.id, userId);
+
+  return createSuccessResponse({ viewCount });
 }
 
 /**
@@ -921,6 +1006,11 @@ export async function updateCheckIn(
       tags = entityTags.map(et => et.tags.name);
     }
 
+    const viewStat = await prismaClient.entity_stats.findUnique({
+      where: { entity_type_entity_id: { entity_type: CHECKIN_ENTITY_TYPE, entity_id: updatedCheckIn.id } },
+      select: { view_count: true }
+    });
+
     const response: CheckInEntity = {
       id: updatedCheckIn.id,
       practiceId: updatedCheckIn.practice_id,
@@ -931,6 +1021,7 @@ export async function updateCheckIn(
       imageUrls: updatedCheckIn.image_urls || [],
       ogImageUrl: updatedCheckIn.og_image_url ?? null,
       tags,
+      viewCount: viewStat?.view_count ?? 0,
       createdAt: updatedCheckIn.created_at?.toISOString() || new Date().toISOString(),
       updatedAt: updatedCheckIn.updated_at?.toISOString()
     };
@@ -973,6 +1064,19 @@ export async function deleteCheckIn(
 
   try {
     const remainingCheckIns = await prismaClient.$transaction(async (tx) => {
+      // Account deletion locks users before cascading to practices/check-ins.
+      // Take the same parent-to-child order before acquiring a check-in row lock.
+      const owners = await tx.$queryRaw<Array<{ id: number }>>`
+        SELECT id FROM users WHERE id = ${userId} FOR KEY SHARE
+      `;
+      const practices = owners.length === 0 ? [] : await tx.$queryRaw<Array<{ id: number }>>`
+        SELECT id FROM practices WHERE id = ${practiceId} FOR KEY SHARE
+      `;
+      const current = practices.length === 0 ? null : await tx.practice_checkins.findFirst({
+        where: { id: checkInId, practice_id: practiceId, user_id: userId }
+      });
+      if (!current) throw new NotFoundError('簽到記錄不存在或沒有權限刪除');
+
       // 刪除關聯的標籤
       await tx.entity_tags.deleteMany({
         where: {
@@ -1003,7 +1107,7 @@ export async function deleteCheckIn(
         const progressConfig: PracticeProgressConfig = {
           frequencyMinDays: (practice as { frequency_min_days?: number }).frequency_min_days || 1,
           frequencyMaxDays: (practice as { frequency_max_days?: number }).frequency_max_days || 7,
-          durationDays: (practice as { duration_days?: number }).duration_days || 30
+          durationDays: resolveProgressDurationDays(practice, 30)
         };
 
         const progressResult = calculateProgress(progressConfig, currentRemainingCheckIns);
@@ -1031,6 +1135,7 @@ export async function deleteCheckIn(
     return createSuccessResponse({ deleted: true });
 
   } catch (error) {
+    if (error instanceof NotFoundError) throw error;
     loggerService.error('Failed to delete check-in', { checkInId, practiceId, userId, error });
     throw new InternalServerError('刪除簽到記錄失敗');
   }

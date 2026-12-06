@@ -61,6 +61,7 @@ jest.mock('@/services/r2.service', () => ({
 import {
   createCheckIn,
   createCheckInWithImages,
+  deleteCheckIn,
   getCheckIns,
   calculateStreak,
   updatePracticeProgress,
@@ -104,8 +105,12 @@ describe('Practice CheckIn Service', () => {
     external_id: 'practice-uuid',
     user_id: 1,
     template_id: null,
+    cohort_id: null,
+    cohort_resources_initialized_at: null,
     title: 'TypeScript 學習',
     practice_action: '閱讀技術書籍',
+    expected_outcome: null,
+    expected_outcome_shared: false,
     start_date: futureStart,
     end_date: futureEnd,
     duration_days: 14,
@@ -129,6 +134,14 @@ describe('Practice CheckIn Service', () => {
     is_featured: false,
     featured_start_at: null,
     featured_end_at: null,
+    next_intent: null,
+    next_intent_draft_id: null,
+    selected_checkin_ids: [],
+    insight_feedback: null,
+    summary_public: false,
+    summary_hidden_photo_checkin_ids: [],
+    summary_hidden_note_checkin_ids: [],
+    summary_first_viewed_at: null,
     created_at: new Date(),
     updated_at: new Date(),
     deleted_at: null,
@@ -209,6 +222,32 @@ describe('Practice CheckIn Service', () => {
       );
     });
 
+    // daodao#277：提早打卡位移後，結束日 = 今天 + 天數 − 1（與範本庫、梯次指派同一規則）
+    it('shifts end_date to today + durationDays - 1 on early first check-in', async () => {
+      const today = new Date();
+      today.setUTCHours(0, 0, 0, 0);
+      const start = new Date(today.getTime() + 3 * 86_400_000);
+      const testPractice = createTestPractice({
+        status: 'not_started',
+        start_date: start,
+        end_date: new Date(start.getTime() + 6 * 86_400_000),
+        duration_days: 7
+      });
+      prismaMock.practices.findUnique.mockResolvedValue(testPractice);
+      prismaMock.practice_checkins.findFirst.mockResolvedValue(null);
+      prismaMock.practice_checkins.count.mockResolvedValue(0);
+      prismaMock.practice_checkins.findMany.mockResolvedValue([]);
+      prismaMock.practice_checkins.create.mockResolvedValue(createTestCheckIn());
+      prismaMock.practices.update.mockResolvedValue({ ...testPractice, status: 'active' });
+      prismaMock.follows.findMany.mockResolvedValue([] as any);
+
+      await createCheckIn(1, createCheckInRequest(), 1);
+
+      const data = prismaMock.practices.update.mock.calls[0][0].data as { start_date: Date; end_date: Date };
+      expect(data.start_date.toISOString()).toBe(today.toISOString());
+      expect(data.end_date.getTime() - today.getTime()).toBe(6 * 86_400_000);
+    });
+
     it('should throw NotFoundError when practice not found', async () => {
       prismaMock.practices.findUnique.mockResolvedValue(null);
 
@@ -246,6 +285,62 @@ describe('Practice CheckIn Service', () => {
       const result = await createCheckIn(1, createCheckInRequest(), 1);
 
       expect(result.data.isFirstCheckIn).toBe(false);
+    });
+
+    // daodao#295：共同挑戰期間 > 90 天時 duration_days 留 null（CHECK 1–90），進度不可退回 14 天計算
+    it('uses the inclusive start/end span for progress when duration_days is null (100-day challenge)', async () => {
+      const start = new Date(futureStart);
+      const end = new Date(start.getTime() + 99 * 24 * 60 * 60 * 1000); // 含頭尾 100 天
+      const testPractice = createTestPractice({
+        status: 'active',
+        first_checkin_at: new Date(),
+        start_date: start,
+        end_date: end,
+        duration_days: null,
+        frequency_min_days: 7,
+        frequency_max_days: 7
+      });
+
+      prismaMock.practices.findUnique.mockResolvedValue(testPractice);
+      prismaMock.practice_checkins.findFirst.mockResolvedValue(null);
+      prismaMock.practice_checkins.count.mockResolvedValue(55); // 本次為第 56 次
+      prismaMock.practice_checkins.findMany.mockResolvedValue([]);
+      prismaMock.practice_checkins.create.mockResolvedValue(createTestCheckIn());
+      prismaMock.practices.update.mockResolvedValue({ ...testPractice, status: 'active' });
+      prismaMock.follows.findMany.mockResolvedValue([] as any);
+
+      const result = await createCheckIn(1, createCheckInRequest(), 1);
+
+      // 最低目標 = ceil(100 / 7 × 7) = 100；50% + 55 × 50 / 99 = 77.78%（用 14 天會變成 261.54%）
+      expect(result.data.practiceProgressPercentage).toBe(77.78);
+    });
+
+    // daodao#372：progress_percentage 是 DECIMAL(5,2)，第 19 次（7 天／每週 1 次）算出 1000% 會溢位 → 500
+    it('caps written progress at 999 on the 19th check-in of a 7-day, once-a-week practice', async () => {
+      const testPractice = createTestPractice({
+        status: 'active',
+        first_checkin_at: new Date(),
+        end_date: new Date(futureStart.getTime() + 6 * 24 * 60 * 60 * 1000),
+        duration_days: 7,
+        frequency_min_days: 1,
+        frequency_max_days: 1,
+        progress_percentage: createDecimalMock(950)
+      });
+
+      prismaMock.practices.findUnique.mockResolvedValue(testPractice);
+      prismaMock.practice_checkins.findFirst.mockResolvedValue(null);
+      prismaMock.practice_checkins.count.mockResolvedValue(18); // 本次為第 19 次
+      prismaMock.practice_checkins.findMany.mockResolvedValue([]);
+      prismaMock.practice_checkins.create.mockResolvedValue(createTestCheckIn());
+      prismaMock.practices.update.mockResolvedValue({ ...testPractice });
+      prismaMock.follows.findMany.mockResolvedValue([] as any);
+
+      const result = await createCheckIn(1, createCheckInRequest(), 1);
+
+      const written = prismaMock.practices.update.mock.calls[0][0].data as { progress_percentage: number };
+      expect(written.progress_percentage).toBe(999);
+      expect(written.progress_percentage).toBeLessThanOrEqual(999.99);
+      expect(result.data.practiceProgressPercentage).toBe(999);
     });
 
     it('should use transaction for database operations', async () => {
@@ -413,6 +508,7 @@ describe('Practice CheckIn Service', () => {
       prismaMock.practice_checkins.findMany.mockResolvedValue(mockCheckIns);
       prismaMock.practice_checkins.count.mockResolvedValue(1);
       prismaMock.entity_tags.findMany.mockResolvedValue([]);
+      prismaMock.entity_stats.findMany.mockResolvedValue([]);
 
       const result = await getCheckIns(1, params);
 
@@ -444,6 +540,7 @@ describe('Practice CheckIn Service', () => {
       prismaMock.practice_checkins.findMany.mockResolvedValue(mockCheckIns);
       prismaMock.practice_checkins.count.mockResolvedValue(1);
       prismaMock.entity_tags.findMany.mockResolvedValue([]);
+      prismaMock.entity_stats.findMany.mockResolvedValue([]);
 
       await getCheckIns(1, params);
 
@@ -468,6 +565,7 @@ describe('Practice CheckIn Service', () => {
       prismaMock.practice_checkins.findMany.mockResolvedValue(mockCheckIns);
       prismaMock.practice_checkins.count.mockResolvedValue(1);
       prismaMock.entity_tags.findMany.mockResolvedValue([]);
+      prismaMock.entity_stats.findMany.mockResolvedValue([]);
 
       await getCheckIns(1, params);
 
@@ -488,6 +586,7 @@ describe('Practice CheckIn Service', () => {
       prismaMock.practice_checkins.findMany.mockResolvedValue(mockCheckIns);
       prismaMock.practice_checkins.count.mockResolvedValue(1);
       prismaMock.entity_tags.findMany.mockResolvedValue([]);
+      prismaMock.entity_stats.findMany.mockResolvedValue([]);
 
       // 擁有者（requestUserId = 1 = practice.user_id）可以查看草稿打卡
       const result = await getCheckIns(1, params, 1);
@@ -524,6 +623,117 @@ describe('Practice CheckIn Service', () => {
       expect(mockLoggerService.error).toHaveBeenCalledWith(
         'Failed to retrieve check-ins',
         expect.objectContaining({ practiceId: 1, error })
+      );
+    });
+
+    // Regression daodao#257：catch 不可把已分類的 AppError 改成 500
+    describe('access errors keep their HTTP status (daodao#257)', () => {
+      it('returns 404 when practice does not exist', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue(null);
+
+        await expect(getCheckIns(1, {}, 2)).rejects.toMatchObject({
+          statusCode: 404,
+          message: '實踐不存在'
+        });
+      });
+
+      it('returns 404 when practice is soft-deleted', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue({
+          ...mockActivePractice,
+          deleted_at: new Date('2026-10-22T00:00:00Z')
+        } as any);
+
+        await expect(getCheckIns(1, {}, 99)).rejects.toMatchObject({
+          statusCode: 404,
+          message: '實踐不存在'
+        });
+      });
+
+      it('returns 403 for non-owner viewing a private practice', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue({
+          ...mockActivePractice,
+          privacy_status: 'private'
+        } as any);
+
+        await expect(getCheckIns(1, {}, 2)).rejects.toMatchObject({
+          statusCode: 403,
+          message: '此實踐為私人，無法查看打卡紀錄'
+        });
+      });
+
+      it('returns 403 for anonymous request on a private practice', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue({
+          ...mockActivePractice,
+          privacy_status: 'private'
+        } as any);
+
+        await expect(getCheckIns(1, {})).rejects.toMatchObject({
+          statusCode: 403,
+          message: '此實踐為私人，無法查看打卡紀錄'
+        });
+      });
+
+      it('returns 403 for non-owner viewing a draft practice', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue({
+          ...mockActivePractice,
+          status: 'draft'
+        } as any);
+
+        await expect(getCheckIns(1, {}, 2)).rejects.toMatchObject({
+          statusCode: 403,
+          message: '沒有權限查看此實踐的打卡紀錄'
+        });
+      });
+
+      it('returns 403 for non-owner viewing an unfinished delayed practice', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue({
+          ...mockActivePractice,
+          privacy_status: 'delayed'
+        } as any);
+
+        await expect(getCheckIns(1, {}, 2)).rejects.toMatchObject({
+          statusCode: 403,
+          message: '此實踐尚未完成，打卡紀錄暫不公開'
+        });
+      });
+
+      it('allows owner to view own private practice', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue({
+          ...mockActivePractice,
+          privacy_status: 'private'
+        } as any);
+        prismaMock.practice_checkins.findMany.mockResolvedValue(mockCheckIns);
+        prismaMock.practice_checkins.count.mockResolvedValue(1);
+        prismaMock.entity_tags.findMany.mockResolvedValue([]);
+        prismaMock.entity_stats.findMany.mockResolvedValue([]);
+
+        const result = await getCheckIns(1, {}, 99);
+
+        expect(result.success).toBe(true);
+      });
+
+      it('still wraps unexpected errors as 500', async () => {
+        prismaMock.practices.findUnique.mockResolvedValue(mockActivePractice as any);
+        prismaMock.practice_checkins.findMany.mockRejectedValue(new Error('connection reset'));
+
+        await expect(getCheckIns(1, {}, 99)).rejects.toMatchObject({
+          statusCode: 500,
+          message: '取得簽到記錄失敗'
+        });
+      });
+    });
+
+    it('orders by checkin_date then id so same-day pagination is stable (daodao#372)', async () => {
+      prismaMock.practices.findUnique.mockResolvedValue(mockActivePractice as any);
+      prismaMock.practice_checkins.findMany.mockResolvedValue([]);
+      prismaMock.practice_checkins.count.mockResolvedValue(0);
+
+      await getCheckIns(1, { page: 2, limit: 10 });
+
+      expect(prismaMock.practice_checkins.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderBy: [{ checkin_date: 'desc' }, { id: 'desc' }]
+        })
       );
     });
   });
@@ -584,6 +794,32 @@ describe('Practice CheckIn Service', () => {
         'Failed to calculate streak',
         expect.objectContaining({ practiceId: 1, userId: 1, error })
       );
+    });
+  });
+
+  describe('deleteCheckIn', () => {
+    // daodao#372：刪除打卡後用剩餘次數重算進度並寫回，同樣不可超過 DECIMAL(5,2) 上限
+    it('caps recalculated progress at 999 when many check-ins remain', async () => {
+      const testPractice = createTestPractice({
+        status: 'active',
+        duration_days: 7,
+        frequency_min_days: 1,
+        frequency_max_days: 1,
+        progress_percentage: createDecimalMock(999)
+      });
+
+      prismaMock.practice_checkins.findFirst.mockResolvedValue(createTestCheckIn({ id: 30 }) as any);
+      prismaMock.$queryRaw.mockResolvedValue([{ id: 1 }]);
+      prismaMock.entity_tags.deleteMany.mockResolvedValue({ count: 0 } as any);
+      prismaMock.practice_checkins.delete.mockResolvedValue(createTestCheckIn({ id: 30 }) as any);
+      prismaMock.practice_checkins.count.mockResolvedValue(29); // 刪除後剩 29 次（未封頂會算出 1500%）
+      prismaMock.practices.findUnique.mockResolvedValue(testPractice);
+      prismaMock.practices.update.mockResolvedValue({ ...testPractice });
+
+      await deleteCheckIn(30, 1, 1);
+
+      const written = prismaMock.practices.update.mock.calls[0][0].data as { progress_percentage: number };
+      expect(written.progress_percentage).toBe(999);
     });
   });
 

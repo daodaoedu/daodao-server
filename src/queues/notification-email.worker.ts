@@ -18,6 +18,7 @@ import {
   generateNotificationDigestHtml,
   generateNotificationDigestSubject,
   type NotificationDigestData,
+  type NotificationDigestP1Event,
 } from '../services/email/notification-digest-template';
 import {
   generateUnsubscribeUrl,
@@ -31,6 +32,7 @@ import {
 } from '../services/email/email-log.service';
 import { EMAIL_TYPES, EMAIL_STATUS } from '../types/email';
 import { NOTIFICATION_TYPES } from '../constants/notification-type';
+import { chatNotificationAccessService } from '../services/chat-notification-access.service';
 
 // ─── 常數 ──────────────────────────────────────────────────────────────────────
 
@@ -60,12 +62,20 @@ const INTERACTION_EVENT_TYPES: Set<string> = new Set([
   NOTIFICATION_TYPES.COMMENT,
   NOTIFICATION_TYPES.COMMENT_REPLY,
   NOTIFICATION_TYPES.MENTION,
+  NOTIFICATION_TYPES.CHAT_MESSAGE,
   NOTIFICATION_TYPES.BUDDY_REQUEST,
   NOTIFICATION_TYPES.BUDDY_REQUEST_FOLLOWER,
   NOTIFICATION_TYPES.BUDDY_ACCEPTED,
   NOTIFICATION_TYPES.WISH_LINKED,
   NOTIFICATION_TYPES.ROADMAP_SHIPPED,
   NOTIFICATION_TYPES.PRACTICE_CREATED,
+]);
+
+/** 關注的人的動態（allow-list，防止新型別誤落入此桶） */
+const FOLLOW_ACTIVITY_EVENT_TYPES: Set<string> = new Set([
+  NOTIFICATION_TYPES.PRACTICE_CHECKIN_ACTIVITY,
+  NOTIFICATION_TYPES.PRACTICE_UPDATE_ACTIVITY,
+  NOTIFICATION_TYPES.PRACTICE_FINISHED,
 ]);
 
 // ─── 批次處理邏輯 ──────────────────────────────────────────────────────────────
@@ -96,7 +106,7 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
     const events = await prisma.notification_events.findMany({
       where: {
         priority: { in: ['P1', 'P2'] },
-        type: { notIn: [NOTIFICATION_TYPES.WISH_LINKED] },
+        type: { notIn: [NOTIFICATION_TYPES.WISH_LINKED, NOTIFICATION_TYPES.COHORT_INVITATION, NOTIFICATION_TYPES.COHORT_JOINED, NOTIFICATION_TYPES.COHORT_MEMBER_REMOVED, NOTIFICATION_TYPES.COHORT_WEEKLY_DIGEST, NOTIFICATION_TYPES.COHORT_MESSAGE] },
         created_at: {
           gte: batchStart,
           lt: batchEnd
@@ -161,6 +171,10 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
         // 5a. 查詢該 recipient 所有相關事件類型的 email 偏好設定（N01 channel）
         const eventTypes = [...new Set(recipientEvents.map((e) => e.type))];
 
+        // Historical digest opt-outs already have a Comment preference.
+        if (eventTypes.includes(NOTIFICATION_TYPES.CHAT_MESSAGE) && !eventTypes.includes(NOTIFICATION_TYPES.COMMENT)) {
+          eventTypes.push(NOTIFICATION_TYPES.COMMENT);
+        }
         const preferences = await prisma.notification_preferences.findMany({
           where: {
             user_id: recipientId,
@@ -177,10 +191,18 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
 
         // 5b. 過濾出使用者允許接收 email 的事件
         // 若 notification_preferences 中沒有記錄，預設 is_enabled = true
-        const allowedEvents = recipientEvents.filter((e) => {
-          const enabled = prefMap.get(e.type);
+        const preferredEvents = recipientEvents.filter((e) => {
+          const enabled = prefMap.get(e.type) ?? (e.type === NOTIFICATION_TYPES.CHAT_MESSAGE
+            ? prefMap.get(NOTIFICATION_TYPES.COMMENT)
+            : undefined);
           return enabled !== false; // undefined（未設定）視為 true
         });
+        // 聊天室通知送達前再確認收件人仍在聊天室內（建立事件後才被移除／退出者不寄）
+        const allowedEvents = await chatNotificationAccessService.dropInaccessibleChatNotifications(
+          recipientId,
+          preferredEvents,
+          NOTIFICATION_TYPES.CHAT_MESSAGE
+        );
 
         if (allowedEvents.length === 0) {
           loggerService.debug('[email-worker] All event types disabled for user', { recipientId });
@@ -193,7 +215,7 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
 
         const partnerEvents     = p1Events.filter((e) => PARTNER_EVENT_TYPES.has(e.type));
         const interactionEvents = p1Events.filter((e) => INTERACTION_EVENT_TYPES.has(e.type));
-        const activityEvents    = p1Events.filter((e) => !PARTNER_EVENT_TYPES.has(e.type) && !INTERACTION_EVENT_TYPES.has(e.type));
+        const activityEvents    = p1Events.filter((e) => FOLLOW_ACTIVITY_EVENT_TYPES.has(e.type));
 
         // 5d. 查詢 recipient 的暱稱與 email（email 位於關聯的 contacts 表）
         const recipient = await prisma.users.findUnique({
@@ -212,13 +234,22 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
         }
 
         // 5e. 組裝 NotificationDigestData 並產生 HTML
-        const mapP1Event = (e: typeof p1Events[number]) => {
+        const mapP1Event = (e: typeof p1Events[number]): NotificationDigestP1Event => {
           const payload = e.payload as Record<string, unknown> | null;
+          if (e.type === NOTIFICATION_TYPES.CHAT_MESSAGE) {
+            return {
+              type: e.type,
+              actorName: resolveActorName(payload, e.actor_id),
+              entityTitle: typeof payload?.chatRoomName === 'string' ? payload.chatRoomName : undefined,
+              chatNotificationKind: payload?.chatNotificationKind === 'mention' ? 'mention' : 'general',
+              url: String(payload?.url),
+            };
+          }
           return {
             type:           e.type,
             actorName:      resolveActorName(payload, e.actor_id),
             entityTitle:    payload?.entityTitle ? String(payload.entityTitle) : payload?.practice_title ? String(payload.practice_title) : undefined,
-            content:        payload?.content    ? String(payload.content)    : undefined,
+            content:        payload?.content ? String(payload.content) : undefined,
             connectMessage: payload?.intent     ? String(payload.intent)     : payload?.message ? String(payload.message) : undefined,
             url:            String(payload?.url ?? process.env.FRONTEND_URL ?? 'https://app.daodao.so'),
           };

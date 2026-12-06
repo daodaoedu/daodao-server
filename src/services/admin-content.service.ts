@@ -6,12 +6,16 @@ import { BadRequestError, ConflictError, NotFoundError } from '../middleware/err
 
 export interface ContentPerformanceItem {
   id: number;
+  externalId: string | null;
   title: string;
   creatorName: string | null;
   creatorEmail: string | null;
   copyCount: number;
   copiedFromTitle: string | null;
+  /** 累計瀏覽次數（同一使用者 24h 內只計一次，非不重複人數） */
   views: number;
+  /** 不重複瀏覽者人數（interaction_events 去重後的 user 數；僅涵蓋事件表建立後的資料） */
+  uniqueViews: number;
   depth: number;
   avgTime: number;
   interactionRate: number;
@@ -47,7 +51,17 @@ export interface PersonaSummary {
   totalQuestions: number;
   usersAnswered: number;
   totalAnswers: number;
-  questions: Array<{ id: number; prompt: string; answerCount: number }>;
+  /** 期間內人物誌題目的觀看次數（24h 去重後的 view 事件數） */
+  totalViews: number;
+  /** 期間內看過任一題目的不重複用戶數 */
+  uniqueViewers: number;
+  questions: Array<{
+    id: number;
+    prompt: string;
+    answerCount: number;
+    viewCount: number;
+    viewerCount: number;
+  }>;
 }
 
 export interface ContentPerformanceData {
@@ -76,6 +90,7 @@ export async function getContentPerformance(days?: number): Promise<ContentPerfo
 
   const [
     practiceRows,
+    practiceUniqueViewRows,
     depthRows,
     timeRows,
     collectionRows,
@@ -85,10 +100,13 @@ export async function getContentPerformance(days?: number): Promise<ContentPerfo
     totalUsersCount,
     personaStatRows,
     personaQuestionRows,
+    personaViewRows,
+    personaViewTotalRows,
   ] = await Promise.all([
     // ── Practices ──────────────────────────────────────────────────
     prisma.$queryRaw<Array<{
       id: number;
+      external_id: string | null;
       title: string;
       creator_name: string | null;
       creator_email: string | null;
@@ -104,6 +122,7 @@ export async function getContentPerformance(days?: number): Promise<ContentPerfo
     }>>`
       SELECT
         p.id,
+        p.external_id,
         p.title,
         u.nickname AS creator_name,
         c.email AS creator_email,
@@ -123,8 +142,16 @@ export async function getContentPerformance(days?: number): Promise<ContentPerfo
       LEFT JOIN contacts c ON c.id = u.contact_id
       LEFT JOIN practices sp ON sp.id = p.source_practice_id
       LEFT JOIN entity_stats es ON es.entity_id = p.id AND es.entity_type = 'practice'
-      WHERE p.deleted_at IS NULL AND p.visibility = 'public'
+      WHERE p.deleted_at IS NULL AND (p.privacy_status = 'public' OR (p.privacy_status = 'delayed' AND p.status = 'completed'))
       ORDER BY COALESCE(es.view_count, 0) DESC
+    `,
+
+    // ── Practices: unique viewers ───────────────────────────────────
+    prisma.$queryRaw<Array<{ entity_id: number; unique_views: bigint }>>`
+      SELECT entity_id, COUNT(DISTINCT user_id)::bigint AS unique_views
+      FROM interaction_events
+      WHERE entity_type = 'practice' AND event_type = 'view'
+      GROUP BY entity_id
     `,
 
     // ── Practices: read depth ───────────────────────────────────────
@@ -221,9 +248,32 @@ export async function getContentPerformance(days?: number): Promise<ContentPerfo
       GROUP BY pq.id, pqt.prompt
       ORDER BY answer_count DESC, pq.id
     `,
+
+    // ── Persona: per-question views (interaction_events) ────────────
+    prisma.$queryRaw<Array<{ entity_id: number; view_count: bigint; viewer_count: bigint }>>`
+      SELECT
+        entity_id,
+        COUNT(*)::bigint                AS view_count,
+        COUNT(DISTINCT user_id)::bigint AS viewer_count
+      FROM interaction_events
+      WHERE entity_type = 'persona_question' AND event_type = 'view'
+        AND ${eventsFilter}
+      GROUP BY entity_id
+    `,
+
+    // ── Persona: overall views ──────────────────────────────────────
+    prisma.$queryRaw<Array<{ total_views: bigint; unique_viewers: bigint }>>`
+      SELECT
+        COUNT(*)::bigint                AS total_views,
+        COUNT(DISTINCT user_id)::bigint AS unique_viewers
+      FROM interaction_events
+      WHERE entity_type = 'persona_question' AND event_type = 'view'
+        AND ${eventsFilter}
+    `,
   ]);
 
   // ── Practices ─────────────────────────────────────────────────────────────
+  const uniqueViewMap = new Map(practiceUniqueViewRows.map(r => [r.entity_id, Number(r.unique_views)]));
   const depthMap = new Map(depthRows.map(r => [r.entity_id, Number(r.avg_depth)]));
   const timeMap  = new Map(timeRows.map(r => [r.entity_id, Number(r.avg_seconds)]));
   const items: ContentPerformanceItem[] = practiceRows.map(p => {
@@ -233,12 +283,14 @@ export async function getContentPerformance(days?: number): Promise<ContentPerfo
     const avgSecs   = timeMap.get(p.id) ?? 0;
     return {
       id: p.id,
+      externalId: p.external_id ?? null,
       title: p.title,
       creatorName: p.creator_name ?? null,
       creatorEmail: p.creator_email ?? null,
       copyCount: Number(p.copy_count),
       copiedFromTitle: p.copied_from_title ?? null,
       views,
+      uniqueViews: uniqueViewMap.get(p.id) ?? 0,
       depth: depthMap.get(p.id) ?? 0,
       avgTime: avgSecs > 0 ? Math.round(avgSecs / 60 * 10) / 10 : 0,
       interactionRate: views > 0 ? Math.round((reactions + comments) / views * 100) : 0,
@@ -281,14 +333,22 @@ export async function getContentPerformance(days?: number): Promise<ContentPerfo
 
   // ── Persona ───────────────────────────────────────────────────────────────
   const ps = personaStatRows[0];
+  const pv = personaViewTotalRows[0];
+  const personaViewMap = new Map(
+    personaViewRows.map(r => [r.entity_id, { views: Number(r.view_count), viewers: Number(r.viewer_count) }]),
+  );
   const personaSummary: PersonaSummary = {
     totalQuestions: Number(ps?.total_questions ?? 0),
     usersAnswered:  Number(ps?.users_answered ?? 0),
     totalAnswers:   Number(ps?.total_answers ?? 0),
+    totalViews:     Number(pv?.total_views ?? 0),
+    uniqueViewers:  Number(pv?.unique_viewers ?? 0),
     questions: personaQuestionRows.map(r => ({
       id:          r.id,
       prompt:      r.prompt ?? `問題 ${r.id}`,
       answerCount: Number(r.answer_count),
+      viewCount:   personaViewMap.get(r.id)?.views ?? 0,
+      viewerCount: personaViewMap.get(r.id)?.viewers ?? 0,
     })),
   };
 
@@ -303,6 +363,7 @@ export interface CheckinRecord {
   userName: string | null;
   userEmail: string | null;
   practiceId: number;
+  practiceExternalId: string | null;
   practiceTitle: string;
   mood: string | null;
   content: string | null;
@@ -333,6 +394,7 @@ export async function listCheckins(days?: number, limit = 20, offset = 0): Promi
       user_name: string | null;
       user_email: string | null;
       practice_id: number;
+      practice_external_id: string | null;
       practice_title: string;
       mood: string | null;
       note: string | null;
@@ -346,6 +408,7 @@ export async function listCheckins(days?: number, limit = 20, offset = 0): Promi
         u.nickname AS user_name,
         c.email AS user_email,
         pc.practice_id,
+        p.external_id AS practice_external_id,
         p.title AS practice_title,
         pc.mood,
         pc.note,
@@ -373,6 +436,7 @@ export async function listCheckins(days?: number, limit = 20, offset = 0): Promi
       userName: r.user_name ?? null,
       userEmail: r.user_email ?? null,
       practiceId: r.practice_id,
+      practiceExternalId: r.practice_external_id ?? null,
       practiceTitle: r.practice_title ?? '(已刪除)',
       mood: r.mood ?? null,
       content: r.note ?? null,
@@ -433,12 +497,14 @@ export async function setContentFeatured(
 
   const [row] = await prisma.$queryRaw<Array<{
     id: number;
+    external_id: string | null;
     title: string;
     creator_name: string | null;
     creator_email: string | null;
     copy_count: number;
     copied_from_title: string | null;
     view_count: bigint;
+    unique_view_count: bigint;
     reaction_count: bigint;
     comment_count: bigint;
     is_featured: boolean;
@@ -447,12 +513,14 @@ export async function setContentFeatured(
     featured_active: boolean;
   }>>`
     SELECT
-      p.id, p.title,
+      p.id, p.external_id, p.title,
       u.nickname AS creator_name,
       c.email AS creator_email,
       COALESCE(p.copy_count, 0) AS copy_count,
       sp.title AS copied_from_title,
       COALESCE(es.view_count, 0)::bigint AS view_count,
+      (SELECT COUNT(DISTINCT user_id)::bigint FROM interaction_events
+        WHERE entity_type = 'practice' AND event_type = 'view' AND entity_id = p.id) AS unique_view_count,
       (SELECT COUNT(*)::bigint FROM reactions WHERE target_type = 'practice' AND target_id = p.id) AS reaction_count,
       (SELECT COUNT(*)::bigint FROM comments  WHERE target_type = 'practice' AND target_id = p.id) AS comment_count,
       COALESCE(p.is_featured, false) AS is_featured,
@@ -472,11 +540,13 @@ export async function setContentFeatured(
   const views = Number(row.view_count);
   return {
     id: row.id,
+    externalId: row.external_id ?? null,
     title: row.title,
     creatorName: row.creator_name ?? null,
     creatorEmail: row.creator_email ?? null,
     copyCount: Number(row.copy_count),
     copiedFromTitle: row.copied_from_title ?? null,
+    uniqueViews: Number(row.unique_view_count),
     views,
     depth: 0,
     avgTime: 0,

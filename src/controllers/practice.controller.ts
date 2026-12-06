@@ -11,11 +11,13 @@ import * as practiceInteractionService from '../services/practice-interaction.se
 import * as encouragementService from '../services/encouragement.service';
 import * as tagPromptService from '../services/tag-prompt.service';
 import * as practiceTemplateService from '../services/practice-template.service';
+import * as practiceSummaryService from '../services/practice-summary.service';
 import { externalToInternalId } from '../services/id-converter.service';
 import { asyncHandler } from '../middleware/error.middleware';
-import { BadRequestError, UnauthorizedError } from '../middleware/error.middleware';
+import { BadRequestError, UnauthorizedError, NotFoundError } from '../middleware/error.middleware';
 import type {
   CreatePracticeRequest,
+  BatchCreatePracticeRequest,
   UpdatePracticeRequest,
   PracticeQueryParams,
   CheckInRequest,
@@ -39,14 +41,23 @@ import {
   toggleFavoriteApiResponseSchema,
   recordShareApiResponseSchema,
   recordViewApiResponseSchema,
+  recordCheckInViewApiResponseSchema,
   interactionStatsApiResponseSchema,
   userInteractionStatusApiResponseSchema,
   createPracticeApiResponseSchema,
+  batchCreatePracticesApiResponseSchema,
   createCheckInApiResponseSchema,
   updateCheckInApiResponseSchema,
   updatePracticeApiResponseSchema,
   operationSuccessApiResponseSchema,
   copyPracticeApiResponseSchema,
+  reflectionApiResponseSchema,
+  nextIntentApiResponseSchema,
+  selectedCheckinsApiResponseSchema,
+  insightFeedbackApiResponseSchema,
+  practiceSummaryApiResponseSchema,
+  summarySettingsApiResponseSchema,
+  summaryFirstViewApiResponseSchema,
   // Request validation schemas
   checkInSchema,
   updateCheckInSchema
@@ -90,6 +101,7 @@ export class PracticeController {
    */
   getPractices = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const queryParams: PracticeQueryParams = {
+      commentViewer: req.user ? { id: req.user.id, role: req.user.roles?.[0] || '' } : undefined,
       page: parseInt(req.query.page as string) || 1,
       limit: parseInt(req.query.limit as string) || 20,
       search: req.query.search as string,
@@ -118,6 +130,7 @@ export class PracticeController {
     }
 
     const queryParams: PracticeQueryParams = {
+      commentViewer: req.user ? { id: req.user.id, role: req.user.roles?.[0] || '' } : undefined,
       page: parseInt(req.query.page as string) || 1,
       limit: parseInt(req.query.limit as string) || 20,
       search: req.query.search as string,
@@ -146,6 +159,7 @@ export class PracticeController {
     const userId = await externalToInternalId('user', userExternalId);
 
     const queryParams: PracticeQueryParams = {
+      commentViewer: req.user ? { id: req.user.id, role: req.user.roles?.[0] || '' } : undefined,
       page: parseInt(req.query.page as string) || 1,
       limit: parseInt(req.query.limit as string) || 20,
       search: req.query.search as string,
@@ -168,10 +182,11 @@ export class PracticeController {
    * GET /api/v1/practices/:id
    */
   getPractice = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'private, no-store');
     const practiceId = await validateAndConvertPracticeId(req.params.id);
     const userId = req.user?.id;
 
-    const result = await practiceService.findById(practiceId, userId);
+    const result = await practiceService.findById(practiceId, userId, req.user?.roles?.[0] || '');
 
     // 驗證響應格式
     const validatedResponse = practiceApiResponseSchema.parse(result);
@@ -193,6 +208,23 @@ export class PracticeController {
 
     // 驗證響應格式
     const validatedResponse = createPracticeApiResponseSchema.parse(result);
+
+    res.status(201).json(validatedResponse);
+  });
+
+  /**
+   * 拆段批次建立實踐
+   * POST /api/v1/practices/batch
+   */
+  batchCreatePractices = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const body: BatchCreatePracticeRequest = req.body;
+    const result = await practiceService.batchCreate(body.segments, req.user.id);
+
+    const validatedResponse = batchCreatePracticesApiResponseSchema.parse(result);
 
     res.status(201).json(validatedResponse);
   });
@@ -582,6 +614,29 @@ export class PracticeController {
     res.json(validatedResponse);
   });
 
+  /**
+   * 記錄打卡紀錄瀏覽事件
+   * POST /api/v1/practices/:id/checkins/:checkInId/view
+   */
+  recordCheckInView = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const checkInId = parseInt(req.params.checkInId, 10);
+
+    if (isNaN(checkInId) || checkInId <= 0) {
+      throw new BadRequestError('無效的簽到記錄 ID');
+    }
+
+    const result = await practiceCheckInService.recordCheckInView(practiceId, checkInId, req.user.id);
+
+    const validatedResponse = recordCheckInViewApiResponseSchema.parse(result);
+
+    res.json(validatedResponse);
+  });
+
   recordReadProgress = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     if (!req.user || typeof req.user.id !== 'number') {
       throw new UnauthorizedError('未授權存取');
@@ -661,6 +716,7 @@ export class PracticeController {
   getTemplateById = asyncHandler(async (req: Request, res: Response): Promise<void> => {
     const templateId = req.params.id;
     const result = await practiceTemplateService.getTemplateById(templateId);
+    if (!result.data) throw new NotFoundError('實踐模板不存在');
     res.json(result);
   });
 
@@ -698,6 +754,16 @@ export class PracticeController {
   });
 
   /**
+   * 拆段批次建立實踐模板
+   * POST /api/v1/practices/templates/batch
+   */
+  batchCreateTemplates = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    const { segments } = req.body;
+    const result = await practiceTemplateService.batchCreateTemplates(segments);
+    res.status(201).json(result);
+  });
+
+  /**
    * 更新實踐模板
    * PUT /api/v1/practices/templates/:id
    */
@@ -705,6 +771,7 @@ export class PracticeController {
     const templateId = req.params.id;
     const input = req.body;
     const result = await practiceTemplateService.updateTemplate(templateId, input);
+    if (!result.data) throw new NotFoundError('實踐模板不存在');
     res.json(result);
   });
 
@@ -772,6 +839,130 @@ export class PracticeController {
     const validatedResponse = copyPracticeApiResponseSchema.parse(result);
 
     res.status(201).json(validatedResponse);
+  });
+
+  /**
+   * 更新實踐反思文字
+   * PATCH /api/v1/practices/:id/reflection
+   */
+  patchReflection = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceService.updateReflection(practiceId, req.user.id, req.body.reflection);
+
+    // 驗證響應格式
+    const validatedResponse = reflectionApiResponseSchema.parse(result);
+
+    res.json(validatedResponse);
+  });
+
+  /**
+   * 更新「接下來我想」文字
+   * PATCH /api/v1/practices/:id/next-intent
+   */
+  patchNextIntent = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceService.updateNextIntent(
+      practiceId,
+      req.user.id,
+      req.body.nextIntent,
+      req.body.saveDraft
+    );
+
+    // 驗證響應格式
+    const validatedResponse = nextIntentApiResponseSchema.parse(result);
+
+    res.json(validatedResponse);
+  });
+
+  /**
+   * 更新精選打卡列表
+   * PATCH /api/v1/practices/:id/selected-checkins
+   */
+  patchSelectedCheckins = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceService.updateSelectedCheckins(practiceId, req.user.id, req.body.checkinIds);
+
+    // 驗證響應格式
+    const validatedResponse = selectedCheckinsApiResponseSchema.parse(result);
+
+    res.json(validatedResponse);
+  });
+
+  /**
+   * 取得實踐總結頁資料（本人完整版／訪客公開版）
+   * GET /api/v1/practices/:id/summary
+   */
+  getPracticeSummary = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'private, no-store');
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceSummaryService.getPracticeSummary(practiceId, req.user?.id);
+
+    res.json(practiceSummaryApiResponseSchema.parse(result));
+  });
+
+  /**
+   * 更新實踐總結分享設定
+   * PATCH /api/v1/practices/:id/summary-settings
+   */
+  patchSummarySettings = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceSummaryService.updateSummarySettings(practiceId, req.user.id, req.body);
+
+    res.json(summarySettingsApiResponseSchema.parse(result));
+  });
+
+  /**
+   * 記錄本人首次開啟總結
+   * POST /api/v1/practices/:id/summary/first-view
+   */
+  recordSummaryFirstView = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceSummaryService.recordSummaryFirstView(practiceId, req.user.id);
+
+    res.json(summaryFirstViewApiResponseSchema.parse(result));
+  });
+
+  /**
+   * 建立 AI 洞察回饋
+   * POST /api/v1/practices/:id/insight-feedback
+   */
+  createInsightFeedback = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+    if (!req.user || typeof req.user.id !== 'number') {
+      throw new UnauthorizedError('未授權存取');
+    }
+
+    const practiceId = await validateAndConvertPracticeId(req.params.id);
+    const result = await practiceService.createInsightFeedback(
+      practiceId,
+      req.user.id,
+      req.body.type,
+      req.body.reasons
+    );
+
+    // 驗證響應格式
+    const validatedResponse = insightFeedbackApiResponseSchema.parse(result);
+
+    res.json(validatedResponse);
   });
 
   /**

@@ -3,6 +3,7 @@
  */
 
 import { Request, Response, NextFunction } from 'express';
+import { sanitizeUrlForLogging, sanitizeLogText } from '../utils/log-sanitizer';
 
 /**
  * 基本錯誤類
@@ -18,6 +19,11 @@ export class AppError extends Error {
     this.name = this.constructor.name;
     Error.captureStackTrace(this, this.constructor);
   }
+}
+
+/** Fail closed when a required service capability is not configured. */
+export class ServiceUnavailableError extends AppError {
+  constructor(message = '服務暫時無法使用') { super(message, 503); }
 }
 
 /**
@@ -62,6 +68,13 @@ export class NotFoundError extends AppError {
 export class ConflictError extends AppError {
   constructor(message = '資源衝突') {
     super(message, 409);
+  }
+}
+
+/** 410 Gone - resource existed but its retention window has ended. */
+export class GoneError extends AppError {
+  constructor(message = '資源已超過保留期限') {
+    super(message, 410);
   }
 }
 
@@ -183,8 +196,8 @@ export const globalErrorHandler = (
     try {
       console.error('Error details:', {
         name: error?.name || 'Unknown',
-        message: error?.message || 'Unknown error',
-        stack: error?.stack || 'No stack trace available',
+        message: sanitizeLogText(error?.message || 'Unknown error'),
+        stack: sanitizeLogText(error?.stack || 'No stack trace available'),
         statusCode,
       });
     } catch (loggingError) {
@@ -200,10 +213,10 @@ export const globalErrorHandler = (
     try {
       console.error('Error:', {
         name: error?.name || 'Unknown',
-        message: error?.message || 'Unknown error',
+        message: sanitizeLogText(error?.message || 'Unknown error'),
         statusCode,
         timestamp: new Date().toISOString(),
-        url: req.url,
+        url: sanitizeUrlForLogging(req.url),
         method: req.method,
       });
     } catch (loggingError) {
@@ -256,12 +269,6 @@ export const globalErrorHandler = (
         ...(req.startTime && { processingTime: Date.now() - req.startTime })
       }
     }),
-    ...(process.env.NODE_ENV === 'dev' && { 
-      debug: {
-        stack: error?.stack || 'No stack trace available',
-        name: error?.name || 'Unknown' 
-      }
-    })
   };
 
   res.status(statusCode).json(response);

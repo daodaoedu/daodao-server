@@ -4,6 +4,8 @@
  */
 
 import passport from 'passport';
+import { getVerifiedGoogleEmail } from './verified-google-email';
+import { sendWelcomeEmailInBackground } from '../email/welcome-email.service';
 import { Strategy as GoogleStrategy, Profile, StrategyOptions as GoogleStrategyOptions } from 'passport-google-oauth20';
 import { Request, Response, NextFunction } from 'express';
 import { authService } from './auth.service';
@@ -11,7 +13,7 @@ import { prisma } from '../database/prisma.service';
 import { getUserType, getUserId, AnyUser } from '../../utils/user-type-detection';
 import { createOAuthState, encodeOAuthState, validateOAuthState, decodeOAuthState, getFinalRedirectUrl } from '../../utils/oauth-state';
 import { jwtService } from '../jwt.service';
-import { AUTH_COOKIE_NAME } from '../../utils/cookie-config';
+import { getAuthCookieName } from '../../utils/cookie-config';
 import { isValidRedirectUri, validateRedirectParam, isCustomScheme } from '../../utils/redirect-validation';
 import { oauthNonceService } from './oauth-nonce.service';
 import { redisOAuthStateStore } from './oauth-redis-state-store.service';
@@ -128,16 +130,27 @@ if (authOptions) {
           throw new Error('No email found in Google profile');
         }
 
-        const email = profile.emails[0].value;
+        const email = getVerifiedGoogleEmail(profile.emails as GoogleProfile['emails']);
         const photoUrl = profile.photos && profile.photos.length > 0 ? profile.photos[0].value : undefined;
 
         // 首先檢查是否存在正式用戶
-        const userResult = await authService.findUserByEmail(email);
+        const userResult = await authService.findUserByGoogleIdentity(profile.id, email);
 
         if (userResult && userResult.success && userResult.data) {
           loggerService.info('Google OAuth - existing user found', { profileId: profile.id });
           // 已存在的用戶不是新用戶
-          const user = userResult.data.user as Express.User & { _isNewUser?: boolean };
+          const account = userResult.data.user;
+          const user = { ...account, roles: [account.roles.name], _isNewUser: false };
+          const firstVerification = await prisma.$transaction(async tx => {
+            const transition = await tx.users.updateMany({
+              where: { id: user.id, OR: [{ verified: false }, { verified: null }] },
+              data: { verified: true, verified_at: new Date() }
+            });
+            await tx.users.update({ where: { id: user.id }, data: { verified_login_email: email } });
+            return transition.count > 0;
+          });
+          // Only a committed first verification sends welcome; stale/concurrent logins lose the transition.
+          if (firstVerification) sendWelcomeEmailInBackground(user.id, 'google-oauth');
           user._isNewUser = false;
           return done(null, user);
         }
@@ -153,6 +166,7 @@ if (authOptions) {
         if (tempUserResult.success && tempUserResult.data) {
           const userData = tempUserResult.data as { user: unknown; isNewUser: boolean };
           const user = userData.user as Express.User & { _isNewUser?: boolean };
+          await prisma.temp_users.update({ where: { id: user.id }, data: { verified_login_email: email } });
           user._isNewUser = userData.isNewUser;
           loggerService.info('Google OAuth - temp user', { profileId: profile.id, isNewUser: userData.isNewUser });
           return done(null, user);
@@ -333,7 +347,7 @@ export const authenticateGoogleCallback = isOAuthConfigured()
 
         if (!user) {
           // 檢查是否已登入（e.g. 瀏覽器 back-forward cache 重觸發同一個 state/nonce）
-          const authToken = req.cookies?.[AUTH_COOKIE_NAME] as string | undefined;
+          const authToken = req.cookies?.[getAuthCookieName()] as string | undefined;
           if (authToken) {
             const decoded = jwtService.verifyToken(authToken);
             if (!('error' in decoded) && decoded.id) {

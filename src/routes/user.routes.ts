@@ -27,6 +27,8 @@ import {
   updateUserResponseSchema,
   deleteUserResponseSchema,
   customIdAvailabilityResponseSchema,
+  nameAvailabilityQuerySchema,
+  nameAvailabilityResponseSchema,
   setCustomIdResponseSchema,
   removeCustomIdResponseSchema,
   userPreferencesResponseSchema,
@@ -48,10 +50,7 @@ import {
   preferencesQuerySchema,
   updatePreferencesSchema
 } from '../validators/me.validators';
-import { userService } from '../services/user.service';
 import { userFollowRouter } from './follow.routes';
-import { withOnboardingHook } from '../middleware/onboarding-hook.middleware';
-import { OnboardingTask } from '../types/onboarding.types';
 
 const router = Router();
 
@@ -256,12 +255,31 @@ router.put('/me',
   authenticate,
   upload.single('avatar'),
   parseFormData,
-  withOnboardingHook(OnboardingTask.B, userController.updateMe as RequestHandler, {
-    shouldAdvance: (req) => {
-      const userId = req.user?.id;
-      return typeof userId === 'number' && userService.isOnboardingProfileComplete(userId);
+  userController.updateMe as RequestHandler
+);
+
+/** Public availability check with optional recognition of the current permanent user. */
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/users/name/check',
+  tags: ['Users'],
+  summary: '檢查使用者名稱可用性',
+  description: '精確比對 nickname，包含非公開帳號。無需登入；提供有效的正式用戶 token 時，本人的名稱視為可用。',
+  request: { query: nameAvailabilityQuerySchema },
+  responses: {
+    200: {
+      description: '成功檢查名稱可用性',
+      content: { 'application/json': { schema: nameAvailabilityResponseSchema } }
     },
-  }) as RequestHandler
+    400: { $ref: '#/components/responses/BadRequestError' },
+    500: { $ref: '#/components/responses/InternalServerError' }
+  }
+});
+
+router.get('/name/check',
+  optionalAuth,
+  validate(nameAvailabilityQuerySchema, 'query'),
+  userController.checkNameAvailability as RequestHandler
 );
 
 /**
@@ -529,12 +547,7 @@ registry.registerPath({
 router.put('/me/preferences',
   authenticate,
   validate(updatePreferencesSchema, 'body'),
-  withOnboardingHook(OnboardingTask.B, userController.updateUserPreferences as RequestHandler, {
-    shouldAdvance: (req) => {
-      const userId = req.user?.id;
-      return typeof userId === 'number' && userService.isOnboardingProfileComplete(userId);
-    },
-  }) as RequestHandler
+  userController.updateUserPreferences as RequestHandler
 );
 
 /**

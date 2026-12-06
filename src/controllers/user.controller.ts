@@ -26,6 +26,7 @@ import {
   updateUserResponseSchema,
   deleteUserResponseSchema,
   customIdAvailabilityResponseSchema,
+  nameAvailabilityResponseSchema,
   setCustomIdResponseSchema,
   removeCustomIdResponseSchema,
   userPreferencesResponseSchema,
@@ -59,7 +60,7 @@ export const getAllUsers = asyncHandler(async (req: Request, res: Response) => {
     result.data = result.data.map(user => ({
       ...user,
       email: null,
-      birthDate: null,
+      birthDay: null,
       isSubscribeEmail: false,
       loginCount: 0,
       lastLoginAt: null,
@@ -153,7 +154,7 @@ export const createUser = asyncHandler(async (req: Request, res: Response) => {
   // req.body 已由 parseFormData + validate(createUserSchema) middleware 解析並驗證
   const requestData = req.body as CreateUserRequest;
   const quizClaimToken = req.cookies?.[QUIZ_CLAIM_COOKIE_NAME] as string | undefined;
-  const result = await userService.createUser(requestData, currentUser.id.toString(), { quizClaimToken });
+  const result = await userService.createUser(requestData, currentUser.id.toString(), { quizClaimToken, blogSourceContext: req.get('X-Daodao-Blog-Context') });
 
   if (result.data?.token) {
     setAuthCookie(res, result.data.token);
@@ -254,6 +255,14 @@ export const deleteUser = asyncHandler(async (req: Request, res: Response) => {
   const validatedResponse = deleteUserResponseSchema.parse(result);
 
   res.json(validatedResponse);
+});
+
+/** Check name availability without confusing temporary and permanent user IDs. */
+export const checkNameAvailability = asyncHandler(async (req: Request, res: Response) => {
+  const name = req.query.name as string;
+  const currentUserId = req.user && !req.isTemporary ? Number(req.user.id) : undefined;
+  const result = await userService.checkNameAvailability(name, currentUserId);
+  res.json(nameAvailabilityResponseSchema.parse(result));
 });
 
 /**
@@ -566,6 +575,7 @@ export const userController = {
   updateUser,
   deleteMe,
   deleteUser,
+  checkNameAvailability,
   checkCustomIdAvailability,
   setCustomId,
   removeCustomId,

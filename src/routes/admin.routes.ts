@@ -1,3 +1,7 @@
+import './managed-survey.openapi';
+import { uploadLimiter } from '@/middleware/rate-limit.middleware';
+import multer from 'multer';
+import { managedSurveyImageController } from '@/controllers/managed-survey-image.controller';
 /**
  * 管理員路由
  * 處理角色與權限管理的路由定義
@@ -25,6 +29,7 @@ import adminCommunityController from '@/controllers/admin-community.controller';
 import adminEventsController from '@/controllers/admin-events.controller';
 import adminTrackingController from '@/controllers/admin-tracking.controller';
 import adminContentController from '@/controllers/admin-content.controller';
+import adminPracticeController from '@/controllers/admin-practice.controller';
 import { adminSurveyController } from '@/controllers/admin-survey.controller';
 import { validate } from '@/middleware/validation.middleware';
 import { authenticateAny } from '@/middleware/auth';
@@ -1039,6 +1044,30 @@ router.put('/users/:userId/status',
   adminUserController.updateStatus as RequestHandler
 );
 
+// ===== Admin 實踐管理路由 =====
+
+/**
+ * GET /admin/practices
+ * 取得實踐列表（含 private 與未完成的 delayed）
+ * 需要：Admin 或 SuperAdmin
+ */
+router.get('/practices',
+  authenticateAny,
+  requireAdmin,
+  adminPracticeController.listPractices as RequestHandler
+);
+
+/**
+ * PATCH /admin/practices/:id/status
+ * 更新實踐狀態
+ * 需要：Admin 或 SuperAdmin
+ */
+router.patch('/practices/:id/status',
+  authenticateAny,
+  requireAdmin,
+  adminPracticeController.updateStatus as RequestHandler
+);
+
 // ===== Admin 統計路由 =====
 
 /**
@@ -1389,7 +1418,8 @@ router.delete('/learning/certificates/templates/:id', authenticateAny, requireAd
 router.post('/learning/certificates/issue', authenticateAny, requireAdmin, adminLearningController.issueCertificate as RequestHandler);
 router.post('/learning/certificates/bulk-issue', authenticateAny, requireAdmin, adminLearningController.bulkIssueCertificate as RequestHandler);
 router.get('/learning/certificates', authenticateAny, requireAdmin, adminLearningController.listIssuedCertificates as RequestHandler);
-router.get('/learning/certificates/:id/verify', adminLearningController.verifyCertificate as RequestHandler);
+// 公開驗證：不需登入，只接受不可猜的 verify_code（#332）
+router.get('/learning/certificates/:code/verify', adminLearningController.verifyCertificate as RequestHandler);
 router.get('/learning/paths', authenticateAny, requireAdmin, adminLearningController.listPaths as RequestHandler);
 router.post('/learning/paths', authenticateAny, requireAdmin, adminLearningController.createPath as RequestHandler);
 router.put('/learning/paths/:id', authenticateAny, requireAdmin, adminLearningController.updatePath as RequestHandler);
@@ -1415,9 +1445,10 @@ router.post('/gamification/leaderboard/reset', authenticateAny, requireSuperAdmi
 
 router.get('/onboarding/flows', authenticateAny, requireAdmin, adminCommunityController.listFlows as RequestHandler);
 router.post('/onboarding/flows', authenticateAny, requireAdmin, adminCommunityController.createFlow as RequestHandler);
-router.put('/onboarding/flows/:id', authenticateAny, requireAdmin, adminCommunityController.updateFlow as RequestHandler);
-router.delete('/onboarding/flows/:id', authenticateAny, requireAdmin, adminCommunityController.deleteFlow as RequestHandler);
-router.get('/onboarding/flows/:id/analytics', authenticateAny, requireAdmin, adminCommunityController.getFlowAnalytics as RequestHandler);
+// 參數名需與 flowIdParamSchema 的 flowId 一致，否則一律解析成 NaN 回 400（daodao#245）
+router.put('/onboarding/flows/:flowId', authenticateAny, requireAdmin, adminCommunityController.updateFlow as RequestHandler);
+router.delete('/onboarding/flows/:flowId', authenticateAny, requireAdmin, adminCommunityController.deleteFlow as RequestHandler);
+router.get('/onboarding/flows/:flowId/analytics', authenticateAny, requireAdmin, adminCommunityController.getFlowAnalytics as RequestHandler);
 router.get('/member-directory/fields', authenticateAny, requireAdmin, adminCommunityController.listProfileFields as RequestHandler);
 router.post('/member-directory/fields', authenticateAny, requireAdmin, adminCommunityController.createField as RequestHandler);
 router.put('/member-directory/fields/:id', authenticateAny, requireAdmin, adminCommunityController.updateField as RequestHandler);
@@ -1458,6 +1489,10 @@ router.post('/events/:id/remind', authenticateAny, requireAdmin, adminEventsCont
 
 // ===== 問卷管理路由 =====
 
+const surveyImageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
+router.get('/surveys/images', authenticateAny, requireAdmin, managedSurveyImageController.list as RequestHandler);
+router.post('/surveys/images', authenticateAny, requireAdmin, uploadLimiter, surveyImageUpload.single('file'), managedSurveyImageController.upload as RequestHandler);
+router.delete('/surveys/images/:imageId', authenticateAny, requireAdmin, managedSurveyImageController.remove as RequestHandler);
 router.get('/surveys', authenticateAny, requireAdmin, adminSurveyController.listSurveys as RequestHandler);
 router.post('/surveys', authenticateAny, requireAdmin, adminSurveyController.createSurvey as RequestHandler);
 router.get('/surveys/:id', authenticateAny, requireAdmin, adminSurveyController.getSurvey as RequestHandler);
@@ -1485,11 +1520,8 @@ router.put('/content/collections/:id/items/order', authenticateAny, requireAdmin
 router.delete('/content/collections/:id/items/:itemId', authenticateAny, requireAdmin, adminContentController.removeCollectionItem as RequestHandler);
 
 // ─── Tracking & Analytics ─────────────────────────────────────────────────────
-router.get('/onboarding/stats', authenticateAny, requireAdmin, adminTrackingController.getOnboardingStats as RequestHandler);
-router.get('/users/:userId/onboarding', authenticateAny, requireAdmin, adminTrackingController.getUserOnboardingDetail as RequestHandler);
 router.get('/quiz/stats', authenticateAny, requireAdmin, adminTrackingController.getQuizStats as RequestHandler);
 router.get('/persona/stats', authenticateAny, requireAdmin, adminTrackingController.getPersonaStats as RequestHandler);
-router.get('/email/onboarding-stats', authenticateAny, requireAdmin, adminTrackingController.getEmailOnboardingStats as RequestHandler);
 router.get('/engagement/stats', authenticateAny, requireAdmin, adminTrackingController.getEngagementStats as RequestHandler);
 router.get('/metrics/drilldown', authenticateAny, requireAdmin, adminTrackingController.getMetricDrillDown as RequestHandler);
 

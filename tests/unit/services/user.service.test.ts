@@ -67,6 +67,11 @@ jest.mock('@/services/email/email.service', () => ({
   emailService: mockEmailService
 }));
 
+const mockSendWelcomeEmailInBackground = jest.fn();
+jest.mock('@/services/email/welcome-email.service', () => ({
+  sendWelcomeEmailInBackground: (...args: unknown[]) => mockSendWelcomeEmailInBackground(...args)
+}));
+
 jest.mock('@/services/professional-field.service', () => ({
   default: mockProfessionalFieldService,
   ...mockProfessionalFieldService
@@ -77,6 +82,7 @@ jest.mock('@/services/city.service', () => ({
 }));
 
 import { userService } from '@/services/user.service';
+import { verifyEmailVerificationToken } from '@/services/email-verification-token.service';
 import { mockResponses, PRISMA_ERRORS, mockPrismaError } from '@tests/utils/prisma-mock';
 import { createTestUser, createTestUsers, createTestUserWithRelations, createApiResponse } from '@tests/utils/test-factories';
 
@@ -103,11 +109,13 @@ describe('User Service', () => {
     // Setup common Prisma mock returns for formatUserResponse dependencies
     prismaMock.user_interests.findMany.mockResolvedValue([]);
     prismaMock.quiz_results.findFirst.mockResolvedValue(null);
+    prismaMock.entity_tags.findMany.mockResolvedValue([]);
   });
 
   // Test data factories
   const createTestTempUser = (overrides = {}) => ({
     id: 1,
+    verified_login_email: null,
     name: 'Test User',
     email: 'test@example.com',
     google_id: 'google-123',
@@ -156,6 +164,61 @@ describe('User Service', () => {
       tags: ['developer', 'student'],
       customId: 'test_user'
     };
+
+    it.each([null, 'owner@example.com'])('transfers only provider-verified signup Email %s to the formal account', async email => {
+      prismaMock.temp_users.findUnique.mockResolvedValue(createTestTempUser({ verified_login_email: email }));
+      prismaMock.users.findFirst.mockResolvedValue(null);
+      prismaMock.basic_info.create.mockResolvedValue(createTestBasicInfo());
+      prismaMock.contacts.create.mockResolvedValue(createTestContact());
+      const user = createTestUser();
+      prismaMock.users.create.mockResolvedValue(user);
+      prismaMock.users.findUnique.mockResolvedValue(user);
+      await userService.createUser(validUserData, '1');
+      expect(prismaMock.users.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ verified_login_email: email, verified: Boolean(email), verified_at: email ? expect.any(Date) : null })
+      }));
+    });
+
+    it.each([
+      ['owner@example.com', true, true],
+      [null, true, false],
+      ['owner@example.com', false, false]
+    ])('routes signup email for trusted=%s send=%s to welcome=%s after commit', async (email, send, welcome) => {
+      prismaMock.temp_users.findUnique.mockResolvedValue(createTestTempUser({ verified_login_email: email }));
+      prismaMock.users.findFirst.mockResolvedValue(null);
+      prismaMock.basic_info.create.mockResolvedValue(createTestBasicInfo());
+      const contact = createTestContact();
+      prismaMock.contacts.create.mockResolvedValue(contact);
+      const user = createTestUser({ contacts: contact, verified: Boolean(email) });
+      prismaMock.users.create.mockResolvedValue(user);
+      prismaMock.users.findUnique.mockResolvedValue(user);
+      await userService.createUser({ ...validUserData, isSendEmail: send }, '1');
+      if (welcome) {
+        expect(mockSendWelcomeEmailInBackground).toHaveBeenCalledTimes(1);
+        expect(mockSendWelcomeEmailInBackground).toHaveBeenCalledWith(user.id, 'google-signup');
+      } else expect(mockSendWelcomeEmailInBackground).not.toHaveBeenCalled();
+      expect(mockEmailService.sendVerificationEmail).toHaveBeenCalledTimes(send && !email ? 1 : 0);
+    });
+    it('does not send a welcome email before commit or after a verified signup rolls back', async () => {
+      prismaMock.temp_users.findUnique.mockResolvedValue(createTestTempUser({ verified_login_email: 'owner@example.com' }));
+      prismaMock.users.findFirst.mockResolvedValue(null);
+      prismaMock.basic_info.create.mockResolvedValue(createTestBasicInfo());
+      const contact = createTestContact();
+      prismaMock.contacts.create.mockResolvedValue(contact);
+      const user = createTestUser({ contacts: contact, verified: true });
+      prismaMock.users.create.mockResolvedValue(user);
+      prismaMock.users.findUnique.mockResolvedValue(user);
+      prismaMock.$transaction.mockImplementationOnce(async (callback: unknown) => {
+        if (typeof callback !== 'function') throw new Error('Expected transaction callback');
+        await callback(prismaMock);
+        // All signup work ran, but the transaction has not committed yet.
+        expect(mockSendWelcomeEmailInBackground).not.toHaveBeenCalled();
+        throw new Error('commit failed');
+      });
+      await expect(userService.createUser({ ...validUserData, isSendEmail: true }, '1')).rejects.toThrow('commit failed');
+      expect(mockSendWelcomeEmailInBackground).not.toHaveBeenCalled();
+      expect(mockEmailService.sendVerificationEmail).not.toHaveBeenCalled();
+    });
 
     it('should create user successfully with complete data', async () => {
       const tempUser = createTestTempUser();
@@ -257,6 +320,35 @@ describe('User Service', () => {
         expect.any(String),
         expect.any(Number)
       );
+    });
+
+    it('puts a verification-only token in the email link, not the returned login token', async () => {
+      process.env.JWT_SECRET = process.env.JWT_SECRET || 'unit-test-secret';
+      const originalBackendUrl = process.env.BACKEND_URL;
+      process.env.BACKEND_URL = 'https://api.example.invalid';
+      const tempUser = createTestTempUser();
+      const newUser = createTestUserWithRelations({
+        contacts: { email: tempUser.email }
+      });
+      prismaMock.temp_users.findUnique.mockResolvedValue(tempUser);
+      prismaMock.users.findFirst.mockResolvedValue(null);
+      prismaMock.basic_info.create.mockResolvedValue(createTestBasicInfo());
+      prismaMock.contacts.create.mockResolvedValue(createTestContact());
+      prismaMock.users.create.mockResolvedValue(newUser);
+      prismaMock.users.findUnique.mockResolvedValue(newUser);
+
+      const result = await userService.createUser({ ...validUserData, isSendEmail: true }, '1');
+      if (originalBackendUrl === undefined) delete process.env.BACKEND_URL;
+      else process.env.BACKEND_URL = originalBackendUrl;
+
+      const link = mockEmailService.sendVerificationEmail.mock.calls[0][1] as string;
+      const emailedToken = new URL(link).searchParams.get('token') as string;
+      expect(emailedToken).not.toBe(result.data?.token);
+      expect(verifyEmailVerificationToken(emailedToken)).toEqual({
+        ok: true,
+        userId: newUser.id,
+        externalId: newUser.external_id
+      });
     });
 
     it('should handle database transaction errors', async () => {
@@ -794,6 +886,10 @@ describe('User Service', () => {
   });
 
   describe('deleteUser', () => {
+    beforeEach(() => {
+      prismaMock.cohort_enrollments.updateMany.mockResolvedValue({ count: 0 });
+    });
+
     it('should delete user and all related data', async () => {
       const userToDelete = createTestUser({
         contacts: { id: 10 },

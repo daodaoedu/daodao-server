@@ -13,7 +13,7 @@ import {
   quizIdParamSchema,
   questionIdParamSchema,
   templateIdParamSchema,
-  certificateIdParamSchema,
+  certificateVerifyCodeParamSchema,
   pathIdParamSchema,
   stalledUsersQuerySchema,
   createDripScheduleSchema,
@@ -248,12 +248,12 @@ const listIssuedCertificates = asyncHandler(async (_req: Request, res: Response)
 });
 
 /**
- * 驗證證書有效性
- * GET /admin/learning/certificates/:id/verify
+ * 驗證證書有效性（公開，不需登入）
+ * GET /admin/learning/certificates/:code/verify
  */
 const verifyCertificate = asyncHandler(async (req: Request, res: Response) => {
-  const { id } = certificateIdParamSchema.parse(req.params);
-  const result = await adminLearningService.verifyCertificate(id);
+  const { code } = certificateVerifyCodeParamSchema.parse(req.params);
+  const result = await adminLearningService.verifyCertificate(code);
   res.json(createSuccessResponse(result));
 });
 

@@ -5,6 +5,7 @@
 
 import { prisma } from '../database/prisma.service';
 import type { users, roles, permissions } from '../../../generated/prisma';
+import { isAdminRoleName, isSuperAdminRoleName } from '../../constants/roles';
 
 /**
  * 權限服務類
@@ -226,12 +227,24 @@ export class PermissionService {
   }
 
   /**
-   * 移除用戶角色 (簡化版本)
+   * 移除用戶角色：將 user 的 role 重置為預設的 'user' 角色
+   * 只有當用戶目前角色與 roleId 相符時才執行降級
    */
   async removeRole(userId: number, roleId: number): Promise<boolean> {
     try {
-      // 簡化實現
-      return true;
+      const defaultRole = await prisma.roles.findFirst({
+        where: { name: 'user' }
+      });
+      if (!defaultRole) {
+        throw new Error('Default user role not found in database');
+      }
+
+      const updateResult = await prisma.users.updateMany({
+        where: { id: userId, role_id: roleId },
+        data: { role_id: defaultRole.id }
+      });
+
+      return updateResult.count > 0;
     } catch (error) {
       console.error('Error removing role:', error);
       return false;
@@ -256,8 +269,8 @@ export class PermissionService {
    */
   async isSuperAdmin(userId: number): Promise<boolean> {
     try {
-      // hasRole 已經是不區分大小寫的比較
-      return await this.hasRole(userId, 'superadmin');
+      const userRoles = await this.getUserRoles(userId);
+      return userRoles.some(role => isSuperAdminRoleName(role.name));
     } catch (error) {
       console.error('Error checking super admin:', error);
       return false;
@@ -292,10 +305,7 @@ export class PermissionService {
   async isAdmin(userId: number): Promise<boolean> {
     try {
       const userRoles = await this.getUserRoles(userId);
-      return userRoles.some(role => {
-        const name = role.name?.toLowerCase();
-        return name === 'admin' || name === 'superadmin' || name === 'super_admin';
-      });
+      return userRoles.some(role => isAdminRoleName(role.name));
     } catch (error) {
       console.error('Error checking admin status:', error);
       return false;

@@ -4,12 +4,12 @@
  */
 
 import express from 'express';
+import { registerHealthOpenApi } from './config/health-openapi';
 import path from 'path';
 import swaggerUi from 'swagger-ui-express';
-import { z } from 'zod';
 // Prisma 不需要手動引入模型，在服務層中直接使用
 // 引入 OpenAPI 配置（會自動載入所有 validators）
-import { generateOpenApiDocument, registry } from './config/openapi-registry';
+import { generateOpenApiDocument } from './config/openapi-registry';
 import './validators'; // 載入所有 validators，觸發 schema 註冊
 // 引入實際的資源路由
 import resourceRoutes from './routes/resource.routes';
@@ -49,6 +49,7 @@ import quizRoutes from './routes/quiz.routes';
 import userStatsRoutes from './routes/user-stats-routes';
 // 引入管理員路由（角色、權限管理）
 import adminRoutes from './routes/admin.routes';
+import { publicFeatureFlagsRouter, adminFeatureFlagsRouter } from './routes/feature-flags.routes';
 // 引入日誌中間件
 import { requestLogger, errorLogger, logApplicationEvent } from './middleware/logging.middleware';
 // 引入回應增強中間件
@@ -56,6 +57,10 @@ import { responseEnhancerMiddleware } from './middleware/response-enhancer';
 // 引入資料庫資訊和監控路由
 import dbInfoRoutes from './routes/db-info.routes';
 import monitorRoutes from './routes/monitor.routes';
+// readiness 檢查依賴（daodao#362）
+import { prisma } from './services/database/prisma.service';
+import redis from './services/database/redis.service';
+import { checkReadiness, toPublicReadiness } from './services/health.service';
 // 引入城市路由
 import cityRoutes from './routes/city.routes';
 // 引入通知路由
@@ -74,6 +79,20 @@ import wishRoutes from './routes/wish.routes';
 import adminRoadmapRoutes from './routes/admin-roadmap.routes';
 // 引入問卷路由
 import surveyRoutes from './routes/survey.routes';
+import organizationRoutes from './routes/organization.routes';
+import cohortJoinRoutes from './routes/cohort-join.routes';
+import challengeRoutes from './routes/challenge.routes';
+import activityRoutes from './routes/activity.routes';
+import adminInspirationRoutes from './routes/admin-inspiration.routes';
+import adminChallengeRoutes from './routes/admin-challenge.routes';
+import futureLetterRoutes from './routes/future-letter.routes';
+import timelineRoutes from './routes/timeline.routes';
+// 引入空間路由
+import spaceRoutes from './routes/space.routes';
+// 引入聊天室路由
+import { meChatRoomRoutes, chatRoomRoutes } from './routes/chat-room.routes';
+// 引入意見回饋（錯誤回報）路由
+import feedbackRoutes from './routes/feedback.routes';
 // 引入活動追蹤中間件
 import { trackActivity } from './middleware/activity-tracker.middleware';
 // 引入 Onboarding Gate 中間件
@@ -131,34 +150,13 @@ export function setupTypescriptRoutes(app: express.Application) {
     onboardingRoutes, quizRoutes, userStatsRoutes, dbInfoRoutes, monitorRoutes, adminRoutes,
     notificationRoutes, followRoutes, connectionRoutes,
     buddyRequestRouter, practiceBuddyRequestRouter,
-    roadmapRoutes, wishRoutes, adminRoadmapRoutes
+    roadmapRoutes, wishRoutes, adminRoadmapRoutes, organizationRoutes, cohortJoinRoutes,
+    futureLetterRoutes, timelineRoutes, spaceRoutes, challengeRoutes, activityRoutes, adminInspirationRoutes, adminChallengeRoutes,
+    meChatRoomRoutes, chatRoomRoutes, feedbackRoutes
   ];
   console.log('✅ 路由模組已載入');
 
-  // 註冊健康檢查端點到 OpenAPI
-  registry.registerPath({
-    method: 'get',
-    path: '/api/v1/health',
-    tags: ['System'],
-    summary: '健康檢查',
-    description: '檢查 API 服務是否正常運行',
-    responses: {
-      200: {
-        description: '服務正常運行',
-        content: {
-          'application/json': {
-            schema: z.object({
-              status: z.string(),
-              uptime: z.number(),
-              timestamp: z.string()
-            }).openapi({
-              description: '健康檢查響應'
-            })
-          }
-        }
-      }
-    }
-  });
+  registerHealthOpenApi();
 
   // 運行時生成 OpenAPI 文檔（官方推薦用法）
   console.log('📝 生成 OpenAPI 文檔...');
@@ -280,6 +278,8 @@ export function setupTypescriptRoutes(app: express.Application) {
   console.log('📈 v1 使用者統計路由已註冊 - 可在 /api/v1/admin/user-stats 訪問');
 
   // 註冊管理員路由（角色、權限管理）
+  app.use('/api/v1/feature-flags', publicFeatureFlagsRouter);
+  app.use('/api/v1/admin/feature-flags', adminFeatureFlagsRouter);
   app.use('/api/v1/admin', adminRoutes);
   console.log('🔐 v1 管理員路由已註冊 - 可在 /api/v1/admin 訪問');
 
@@ -302,6 +302,11 @@ export function setupTypescriptRoutes(app: express.Application) {
   app.use('/api/v1/persona', personaRoutes);
   console.log('🎭 v1 人物誌路由已註冊 - 可在 /api/v1/persona 訪問');
 
+  // 註冊意見回饋路由（設定頁「錯誤回報」表單：POST /api/v1/feedback/bug-report）
+  // 不掛 requireOnboardingComplete：尚未完成 onboarding 的使用者也要能回報問題
+  app.use('/api/v1/feedback', feedbackRoutes);
+  console.log('🐛 v1 意見回饋路由已註冊 - 可在 /api/v1/feedback 訪問');
+
   // 註冊許願池 / Roadmap 路由（公開看板 optionalAuth、互動 authenticate）
   app.use('/api/v1/roadmap', roadmapRoutes);
   app.use('/api/v1/wishes', wishRoutes);
@@ -318,6 +323,36 @@ export function setupTypescriptRoutes(app: express.Application) {
 
   app.use('/api/v1/surveys', surveyRoutes);
   console.log('📋 v1 問卷路由已註冊 - 可在 /api/v1/surveys 訪問');
+
+  app.use('/api/v1/lighthouse', organizationRoutes);
+  console.log('🗼 v1 燈塔組織路由已註冊 - 可在 /api/v1/lighthouse/organizations 訪問');
+  app.use('/api/v1/cohorts', cohortJoinRoutes);
+  console.log('🗼 v1 期參與者路由已註冊 - 可在 /api/v1/cohorts 訪問');
+
+  app.use('/api/v1/challenges', challengeRoutes);
+  console.log('🏝️ v1 共同挑戰路由已註冊 - 可在 /api/v1/challenges 訪問');
+
+  app.use('/api/v1/activities', activityRoutes);
+  console.log('🗓️ v1 探索活動路由已註冊 - 可在 /api/v1/activities 訪問');
+
+  app.use('/api/v1/admin/inspiration-decks', adminInspirationRoutes);
+  console.log('🎴 v1 靈感卡管理路由已註冊 - 可在 /api/v1/admin/inspiration-decks 訪問');
+
+  app.use('/api/v1/admin/challenges', adminChallengeRoutes);
+  console.log('🛠️ v1 共同挑戰管理路由已註冊 - 可在 /api/v1/admin/challenges 訪問');
+
+  app.use('/api/v1/me/future-letters', futureLetterRoutes);
+  console.log('💌 v1 未來信路由已註冊 - 可在 /api/v1/me/future-letters 訪問');
+
+  app.use('/api/v1/me/timeline', timelineRoutes);
+  console.log('🕰️ v1 學習時間軸路由已註冊 - 可在 /api/v1/me/timeline 訪問');
+
+  app.use('/api/v1/spaces', spaceRoutes);
+  console.log('🏝️ v1 空間路由已註冊 - 可在 /api/v1/spaces 訪問');
+
+  app.use('/api/v1/me/chat-rooms', meChatRoomRoutes);
+  app.use('/api/v1/chat-rooms', chatRoomRoutes);
+  console.log('💬 v1 聊天室路由已註冊 - 可在 /api/v1/me/chat-rooms 和 /api/v1/chat-rooms 訪問');
 
   // 監控 HTML 頁面的直接路由
   app.get('/api/v1/monitor.html', (req, res) => {
@@ -342,6 +377,20 @@ export function setupTypescriptRoutes(app: express.Application) {
     });
   });
   console.log('✅ v1 健康檢查端點已註冊 - 可在 /api/v1/health 訪問');
+
+  // v1 readiness 端點：實際連 DB 與 Redis，任一連不到回 503（daodao#362）
+  // /api/v1/health 維持 liveness（compose healthcheck 用），CD 部署後檢查與外部監控改用這支
+  app.get('/api/v1/health/ready', async (_req, res) => {
+    const result = await checkReadiness({
+      database: () => prisma.$queryRaw`SELECT 1`,
+      redis: () => redis.ping(),
+    });
+    if (result.status !== 'ok') {
+      console.error('❌ readiness 檢查失敗:', JSON.stringify(result.checks));
+    }
+    res.status(result.status === 'ok' ? 200 : 503).json(toPublicReadiness(result));
+  });
+  console.log('✅ v1 readiness 端點已註冊 - 可在 /api/v1/health/ready 訪問');
 
   // 使用 Prisma 架構，不需要手動加載模型
   console.log('✅ 已啟用 Prisma 資料庫架構');

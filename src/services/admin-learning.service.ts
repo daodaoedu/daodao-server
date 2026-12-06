@@ -3,6 +3,7 @@
  * 提供課程進度、滴灌內容、測驗、證書、學習路徑管理功能
  */
 
+import { randomBytes } from 'crypto';
 import { prisma } from './database/prisma.service';
 import type {
   CourseProgress,
@@ -14,6 +15,7 @@ import type {
   CreateQuizInput,
   CreateQuizQuestionInput,
   Certificate,
+  CertificateVerification,
   CertificateTemplate,
   CreateCertificateTemplateInput,
   LearningPath,
@@ -95,7 +97,7 @@ const getStalledUsers = async (stalledDays: number): Promise<StalledUser[]> => {
   }>>`
     SELECT
       lp.user_id,
-      u.name AS user_name,
+      u.nickname AS user_name,
       p.title AS course_name,
       lp.progress_percent AS progress,
       EXTRACT(DAY FROM NOW() - lp.last_activity_at)::int AS stalled_days
@@ -513,30 +515,39 @@ const deleteTemplate = async (id: number): Promise<void> => {
   await prisma.$executeRaw`DELETE FROM certificate_templates WHERE id = ${id}`;
 };
 
+/** 產生公開驗證碼（128-bit 隨機，不可由連號 id 推得） */
+const generateVerifyCode = (): string => randomBytes(16).toString('hex');
+
+const buildVerifyUrl = (verifyCode: string): string =>
+  `https://daodao.co/certificates/verify/${verifyCode}`;
+
 /**
  * 發行證書給單一用戶
  * @param userId - 用戶 ID
  * @param templateId - 範本 ID
  */
 const issueCertificate = async (userId: number, templateId: number): Promise<Certificate> => {
+  const verifyCode = generateVerifyCode();
   const [row] = await prisma.$queryRaw<Array<{
     id: number;
     template_name: string;
     user_name: string;
     issued_at: Date;
     status: string;
+    verify_code: string;
   }>>`
     WITH inserted AS (
-      INSERT INTO certificates (user_id, template_id, issued_at, status)
-      VALUES (${userId}, ${templateId}, NOW(), 'valid')
+      INSERT INTO certificates (user_id, template_id, verify_code, issued_at, status)
+      VALUES (${userId}, ${templateId}, ${verifyCode}, NOW(), 'valid')
       RETURNING *
     )
     SELECT
       i.id,
       ct.name AS template_name,
-      u.name AS user_name,
+      u.nickname AS user_name,
       i.issued_at,
-      i.status
+      i.status,
+      i.verify_code
     FROM inserted i
     JOIN certificate_templates ct ON ct.id = i.template_id
     JOIN users u ON u.id = i.user_id
@@ -547,7 +558,7 @@ const issueCertificate = async (userId: number, templateId: number): Promise<Cer
     templateName: row.template_name,
     userName: row.user_name,
     issuedAt: row.issued_at.toISOString(),
-    verifyUrl: `https://daodao.co/certificates/verify/${row.id}`,
+    verifyUrl: buildVerifyUrl(row.verify_code),
     status: row.status as Certificate['status'],
   };
 };
@@ -581,13 +592,15 @@ const listIssuedCertificates = async (): Promise<Certificate[]> => {
     user_name: string;
     issued_at: Date;
     status: string;
+    verify_code: string;
   }>>`
     SELECT
       c.id,
       ct.name AS template_name,
-      u.name AS user_name,
+      u.nickname AS user_name,
       c.issued_at,
-      c.status
+      c.status,
+      c.verify_code
     FROM certificates c
     JOIN certificate_templates ct ON ct.id = c.template_id
     JOIN users u ON u.id = c.user_id
@@ -599,48 +612,45 @@ const listIssuedCertificates = async (): Promise<Certificate[]> => {
     templateName: r.template_name,
     userName: r.user_name,
     issuedAt: r.issued_at.toISOString(),
-    verifyUrl: `https://daodao.co/certificates/verify/${r.id}`,
+    verifyUrl: buildVerifyUrl(r.verify_code),
     status: r.status as Certificate['status'],
   }));
 };
 
 /**
- * 驗證證書有效性
- * @param id - 證書 ID
+ * 公開驗證證書有效性
+ * @param verifyCode - 發證時產生的公開驗證碼
  */
-const verifyCertificate = async (id: number): Promise<{ valid: boolean; certificate: Certificate | null }> => {
+const verifyCertificate = async (verifyCode: string): Promise<CertificateVerification> => {
   const rows = await prisma.$queryRaw<Array<{
-    id: number;
     template_name: string;
     user_name: string;
     issued_at: Date;
     status: string;
   }>>`
     SELECT
-      c.id,
       ct.name AS template_name,
-      u.name AS user_name,
+      u.nickname AS user_name,
       c.issued_at,
       c.status
     FROM certificates c
     JOIN certificate_templates ct ON ct.id = c.template_id
     JOIN users u ON u.id = c.user_id
-    WHERE c.id = ${id}
+    WHERE c.verify_code = ${verifyCode}
   `;
 
   if (rows.length === 0) return { valid: false, certificate: null };
 
   const r = rows[0];
-  const certificate: Certificate = {
-    id: r.id,
-    templateName: r.template_name,
-    userName: r.user_name,
-    issuedAt: r.issued_at.toISOString(),
-    verifyUrl: `https://daodao.co/certificates/verify/${r.id}`,
-    status: r.status as Certificate['status'],
+  return {
+    valid: r.status === 'valid',
+    certificate: {
+      templateName: r.template_name,
+      holderName: r.user_name,
+      issuedAt: r.issued_at.toISOString(),
+      status: r.status as Certificate['status'],
+    },
   };
-
-  return { valid: r.status === 'valid', certificate };
 };
 
 // ============================================================================

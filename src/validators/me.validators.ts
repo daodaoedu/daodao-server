@@ -6,6 +6,8 @@
  */
 
 import { z } from 'zod';
+import { PRACTICE_TIME_PERIODS, sanitizePracticeTimePeriods } from '../utils/practice-time-periods';
+import { DURATION_DAYS_MAX, DURATION_DAYS_MIN, SESSION_MINUTES_MAX, SESSION_MINUTES_MIN, practiceTimePeriodSchema } from './practice.validators';
 
 // Practice query parameters schema (for ME endpoints)
 // 基於新的 Prisma schema，移除已棄用的 contentType 欄位
@@ -230,6 +232,7 @@ export const myPracticeItemSchema = z.object({
     description: "實踐項目的外部UUID",
     example: "123e4567-e89b-12d3-a456-426614174000"
   }),
+  isCohortPractice: z.boolean().optional().openapi({ description: '由燈塔場次模板產生且仍屬於場次的實踐；前端據此不顯示草稿、打卡前先啟用（daodao#544）', example: false }),
   title: z.string().openapi({
     description: "實踐項目標題",
     example: "學習React Hooks"
@@ -246,11 +249,11 @@ export const myPracticeItemSchema = z.object({
     description: "結束日期 (YYYY-MM-DD)",
     example: "2024-02-15"
   }),
-  durationDays: z.number().int().min(7).max(90).optional().openapi({
-    description: "持續天數 (7-90天)",
+  durationDays: z.number().int().min(DURATION_DAYS_MIN).max(DURATION_DAYS_MAX).optional().openapi({
+    description: `持續天數 (${DURATION_DAYS_MIN}-${DURATION_DAYS_MAX}天)`,
     example: 30,
-    minimum: 7,
-    maximum: 90
+    minimum: DURATION_DAYS_MIN,
+    maximum: DURATION_DAYS_MAX
   }),
   frequencyMinDays: z.number().int().min(1).max(7).optional().openapi({
     description: "最小頻率天數",
@@ -264,13 +267,16 @@ export const myPracticeItemSchema = z.object({
     minimum: 1,
     maximum: 7
   }),
-  sessionDurationMinutes: z.number().int().min(5).max(240).optional().openapi({
+  sessionDurationMinutes: z.number().int().min(SESSION_MINUTES_MIN).max(SESSION_MINUTES_MAX).optional().openapi({
     description: "每次練習時長 (分鐘)",
     example: 30,
-    minimum: 5,
-    maximum: 240
+    minimum: SESSION_MINUTES_MIN,
+    maximum: SESSION_MINUTES_MAX
   }),
-  practiceTimePeriods: z.array(z.enum(['morning', 'afternoon', 'evening', 'night', 'commute'])).openapi({
+  // 舊資料可能含 enum 外的值（daodao#382），回應前濾掉，不讓單筆髒資料拖垮整個列表
+  practiceTimePeriods: z.array(z.string()).transform(sanitizePracticeTimePeriods).pipe(z.array(practiceTimePeriodSchema)).openapi({
+    type: 'array',
+    items: { type: 'string', enum: [...PRACTICE_TIME_PERIODS] },
     description: "練習時段",
     example: ["morning", "evening"]
   }),
@@ -322,6 +328,30 @@ export const myPracticeItemSchema = z.object({
   tags: z.array(z.string()).openapi({
     description: "相關標籤",
     example: ["React", "前端", "Hooks"]
+  }),
+  viewCount: z.number().int().min(0).openapi({
+    description: "累計瀏覽數（同一使用者 24h 內只計一次）",
+    example: 24
+  }),
+  commentCount: z.number().int().min(0).openapi({
+    description: "留言數",
+    example: 3
+  }),
+  cohortId: z.number().int().nullable().openapi({
+    description: "所屬 cohort（燈塔場次或共同挑戰）ID；個人實踐為 null（daodao#569）",
+    example: 12
+  }),
+  cohortStartDate: z.string().nullable().openapi({
+    description: "所屬 cohort 開始日（YYYY-MM-DD）；個人實踐為 null",
+    example: "2024-01-15"
+  }),
+  cohortEndDate: z.string().nullable().openapi({
+    description: "所屬 cohort 結束日（YYYY-MM-DD）；個人實踐為 null",
+    example: "2024-02-15"
+  }),
+  isChallenge: z.boolean().openapi({
+    description: "所屬 cohort 是否為共同挑戰；首頁據此改用實踐自身日期判斷顯示期間",
+    example: false
   })
 }).openapi('MyPracticeItem', {
   description: "我的實踐項目"

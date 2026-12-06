@@ -5,9 +5,12 @@
 
 import { Request, Response } from 'express';
 import { jwtService } from '../services/jwt.service';
+import {
+  generateEmailVerificationToken,
+  verifyEmailVerificationToken
+} from '../services/email-verification-token.service';
 import { emailService } from '../services/email/email.service';
-import { enqueueOnboardingL0Email, enqueueNextSequenceEmail } from '../queues/onboarding-email.queue';
-import { deriveUserSource } from '../utils/onboarding-source';
+import { sendWelcomeEmailInBackground } from '../services/email/welcome-email.service';
 import { authService } from '../services/auth/auth.service';
 import { personaService } from '../services/persona.service';
 import { prisma } from '../services/database/prisma.service';
@@ -25,7 +28,7 @@ import {
   verifyEmailResponseSchema,
   appleSignInResponseSchema
 } from '../validators/auth.validators';
-import { setAuthCookie, clearAuthCookie, getAuthToken, clearQuizClaimCookie, QUIZ_CLAIM_COOKIE_NAME } from '../utils/cookie-config';
+import { setAuthCookie, clearAuthCookie, getAuthToken, getAuthCookieName, clearQuizClaimCookie, QUIZ_CLAIM_COOKIE_NAME } from '../utils/cookie-config';
 import { quizService } from '../services/quiz.service';
 import {
   validateOAuthState,
@@ -37,8 +40,7 @@ import { isCustomScheme, buildRedirectUrl } from '../utils/redirect-validation';
 import { oauthNonceService } from '../services/auth/oauth-nonce.service';
 import { authCodeService } from '../services/auth/auth-code.service';
 import { extractDeviceInfo } from '../utils/device-info.utils';
-
-const ONBOARDING_SEQUENCE_DELAY_MS = 3 * 60 * 1000;
+import { isAdminRoleName } from '../constants/roles';
 
 /**
  * 嘗試自動認領匿名測驗結果（從 quiz_claim cookie）。
@@ -60,19 +62,6 @@ async function tryAutoClaimQuiz(req: Request, res: Response, userId: number): Pr
       error: err instanceof Error ? err.message : String(err)
     });
   }
-}
-
-/** Email 驗證成功後，排程序列第一封提醒信（所有 source 皆適用） */
-function enqueueSequenceAfterVerification(userId: number, referralSource: string | null | undefined): void {
-  const userSource = deriveUserSource(referralSource, false);
-
-  enqueueNextSequenceEmail(userId, userSource, ONBOARDING_SEQUENCE_DELAY_MS)
-    .catch((error: unknown) => {
-      loggerService.error('Failed to enqueue onboarding sequence email after verification', {
-        error: error instanceof Error ? error.message : String(error),
-        userId,
-      });
-    });
 }
 
 /**
@@ -233,8 +222,9 @@ export const googleCallback = asyncHandler(async (req: Request, res: Response) =
   } else if (oauthState.source === 'admin') {
     // Admin UI 登入：檢查是否有 admin 角色
     const adminFrontendUrl = process.env.ADMIN_FRONTEND_URL || 'http://localhost:3002';
+    // roles.name 實際值是 Admin／SuperAdmin，與 PermissionService 共用同一個判斷
     const hasAdminRole = Array.isArray(payload.roles) && payload.roles.some(
-      (role: string) => role === 'super_admin' || role === 'admin'
+      (role: string) => isAdminRoleName(role)
     );
 
     if (!hasAdminRole) {
@@ -352,7 +342,7 @@ export const getCurrentUser = asyncHandler(async (req: Request, res: Response) =
       ip: req.ip,
       cookieDomain: process.env.COOKIE_DOMAIN,
       cookieNames: Object.keys(req.cookies ?? {}),
-      hasAuthTokenCookie: Boolean(req.cookies?.auth_token),
+      hasAuthTokenCookie: Boolean(req.cookies?.[getAuthCookieName()]),
       hasAuthorizationHeader: Boolean(req.get('Authorization')),
       secFetchSite: req.get('Sec-Fetch-Site'),
       secFetchMode: req.get('Sec-Fetch-Mode'),
@@ -475,16 +465,16 @@ export const verifyEmail = asyncHandler(async (req: Request, res: Response) => {
   try {
     const cleanedToken = token.replace('Bearer', '').trim();
 
-    const decoded = jwtService.verifyToken(cleanedToken);
+    const decoded = verifyEmailVerificationToken(cleanedToken);
 
-    if (decoded.error) {
+    if (!decoded.ok) {
       throw new BadRequestError('無效的驗證令牌');
     }
 
     // 使用 external_id 查找用戶
-    const userResponse = await authService.findUserByExternalId(decoded._id || '');
+    const userResponse = await authService.findUserByExternalId(decoded.externalId);
 
-    if (!userResponse.success || !userResponse.data) {
+    if (!userResponse.success || !userResponse.data || userResponse.data.id !== decoded.userId) {
       throw new NotFoundError('用戶不存在');
     }
 
@@ -500,17 +490,14 @@ export const verifyEmail = asyncHandler(async (req: Request, res: Response) => {
     if (!verifyResponse.success) {
       throw new BadRequestError('郵件驗證失敗');
     }
+    if (!verifyResponse.data?.success) {
+      // 併發請求已先完成驗證（歡迎信由那一次負責）
+      throw new BadRequestError('郵件已驗證');
+    }
     loggerService.info('User email verification updated', { userId: user.id });
 
-    // Email 驗證成功，觸發 L0 歡迎信（註冊時已建立 onboarding 記錄但 skipL0Email）
-    enqueueOnboardingL0Email(user.id, deriveUserSource(user.referral_source ?? null, false))
-      .catch(error => {
-        loggerService.error('Failed to enqueue onboarding L0 email after verification', {
-          error: error instanceof Error ? error.message : String(error),
-          userId: user.id,
-        });
-      });
-    enqueueSequenceAfterVerification(user.id, user.referral_source ?? null);
+    // Email 驗證成功，寄歡迎信（註冊時 email 尚未驗證，延後到此刻）
+    sendWelcomeEmailInBackground(user.id, 'verify-email');
 
     const response = createSuccessResponse({
       message: '郵件驗證成功'
@@ -543,16 +530,16 @@ export const verifyEmailGet = asyncHandler(async (req: Request, res: Response) =
   try {
     const cleanedToken = token.replace('Bearer', '').trim();
 
-    const decoded = jwtService.verifyToken(cleanedToken);
+    const decoded = verifyEmailVerificationToken(cleanedToken);
 
-    if (decoded.error) {
+    if (!decoded.ok) {
       return res.redirect(`${frontendUrl}/auth/verify-email?status=error&message=invalid_token`);
     }
 
     // 使用 external_id 查找用戶
-    const userResponse = await authService.findUserByExternalId(decoded._id || '');
+    const userResponse = await authService.findUserByExternalId(decoded.externalId);
 
-    if (!userResponse.success || !userResponse.data) {
+    if (!userResponse.success || !userResponse.data || userResponse.data.id !== decoded.userId) {
       return res.redirect(`${frontendUrl}/auth/verify-email?status=error&message=user_not_found`);
     }
 
@@ -568,16 +555,13 @@ export const verifyEmailGet = asyncHandler(async (req: Request, res: Response) =
     if (!verifyResponse.success) {
       return res.redirect(`${frontendUrl}/auth/verify-email?status=error&message=verification_failed`);
     }
+    if (!verifyResponse.data?.success) {
+      // 併發請求已先完成驗證（歡迎信由那一次負責）
+      return res.redirect(`${frontendUrl}/auth/verify-email?status=success&message=already_verified`);
+    }
 
-    // Email 驗證成功，觸發 L0 歡迎信
-    enqueueOnboardingL0Email(user.id, deriveUserSource(user.referral_source ?? null, false))
-      .catch(error => {
-        loggerService.error('Failed to enqueue onboarding L0 email after verification (GET)', {
-          error: error instanceof Error ? error.message : String(error),
-          userId: user.id,
-        });
-      });
-    enqueueSequenceAfterVerification(user.id, user.referral_source ?? null);
+    // Email 驗證成功，寄歡迎信
+    sendWelcomeEmailInBackground(user.id, 'verify-email GET');
 
     return res.redirect(`${frontendUrl}/auth/verify-email?status=success&message=verified`);
   } catch (err) {
@@ -611,32 +595,22 @@ export const resendVerificationEmail = asyncHandler(async (req: Request, res: Re
     }
   });
 
-  if (!user) {
-    throw new NotFoundError('找不到此電子郵件對應的用戶');
+  if (user && !user.verified && user.external_id) {
+    const verificationToken = generateEmailVerificationToken({
+      id: user.id,
+      externalId: user.external_id,
+    });
+
+    await emailService.sendVerificationEmail(
+      email,
+      `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${encodeURIComponent(verificationToken)}`,
+      user.nickname || undefined,
+      user.id
+    );
   }
-
-  // 檢查是否已驗證
-  if (user.verified) {
-    throw new BadRequestError('此郵件已經驗證過了');
-  }
-
-  // 生成新的驗證 token
-  const newToken = jwtService.generateToken({
-    id: user.id,
-    _id: user.external_id || '',
-    isTemp: false,
-  });
-
-  // 發送驗證郵件（含 log 記錄）
-  await emailService.sendVerificationEmail(
-    email,
-    `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${newToken}`,
-    user.nickname || undefined,
-    user.id
-  );
 
   const response = createSuccessResponse({
-    message: '驗證郵件已重新發送'
+    message: '如果此電子郵件已註冊且尚未驗證，驗證郵件已發送'
   });
 
   res.json(response);

@@ -7,6 +7,7 @@
  * @see docs/practice-mvp/backend-implementation-plan.md 2.3 節
  */
 
+import { Prisma } from '../../generated/prisma';
 import { prisma } from './database/prisma.service';
 import { loggerService } from './logging/logger.service';
 import { NotFoundError } from '../middleware/error.middleware';
@@ -15,6 +16,7 @@ import {
   createPaginatedResponse
 } from '../utils/response-helper';
 import { calculatePagination } from '../utils/pagination-helper';
+import { sanitizePracticeTimePeriods } from '../utils/practice-time-periods';
 import type {
   ApiSuccessResponse,
   PaginatedApiResponse
@@ -22,6 +24,13 @@ import type {
 import type { PracticeResourceEntity } from '../types/practice.types';
 
 const prismaClient = prisma;
+
+// Organization templates belong exclusively to the organization template API.
+const PUBLIC_TEMPLATE_WHERE = {
+  organization_id: null,
+  archived_at: null,
+  deleted_at: null
+} satisfies Prisma.practice_templatesWhereInput;
 
 /**
  * 模板實體
@@ -38,6 +47,8 @@ export interface PracticeTemplateEntity {
   practiceTimePeriods: string[];
   suggestedTags: string[];
   resources?: PracticeResourceEntity[];
+  organization?: { id: number; name: string; bio: string | null; externalLink: string | null };
+  answerCount: number;
   createdAt: string;
 }
 
@@ -62,7 +73,7 @@ export interface RandomTemplateQueryParams {
 /**
  * 預設模板（當資料庫無資料時使用）
  */
-const DEFAULT_TEMPLATES: Omit<PracticeTemplateEntity, 'createdAt'>[] = [
+const DEFAULT_TEMPLATES: Omit<PracticeTemplateEntity, 'createdAt' | 'answerCount'>[] = [
   {
     id: 'tpl-reading-daily',
     title: '每日閱讀 30 分鐘',
@@ -84,7 +95,7 @@ const DEFAULT_TEMPLATES: Omit<PracticeTemplateEntity, 'createdAt'>[] = [
     frequencyMaxDays: 7,
     durationDays: 28,
     sessionDurationMinutes: 60,
-    practiceTimePeriods: ['anytime'],
+    practiceTimePeriods: [],
     suggestedTags: ['閱讀', '深度學習']
   },
   {
@@ -144,7 +155,7 @@ const DEFAULT_TEMPLATES: Omit<PracticeTemplateEntity, 'createdAt'>[] = [
     frequencyMaxDays: 3,
     durationDays: 90,
     sessionDurationMinutes: 60,
-    practiceTimePeriods: ['anytime'],
+    practiceTimePeriods: [],
     suggestedTags: ['程式', '技術', '學習']
   },
   {
@@ -180,8 +191,7 @@ export async function getTemplates(
     const take = Math.min(limit, 100);
 
     // 基本查詢條件
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const where: any = {};
+    const where: Prisma.practice_templatesWhereInput = { ...PUBLIC_TEMPLATE_WHERE };
     if (search) {
       where.title = { contains: search, mode: 'insensitive' };
     }
@@ -216,10 +226,14 @@ export async function getTemplates(
       prismaClient.practice_templates.count({ where })
     ]);
 
+    if (templates.length === 0) {
+      return createPaginatedResponse([], calculatePagination(page, take, total));
+    }
+
     if (templates.length > 0) {
-      // 查詢所有模板的標籤和資源
+      // 查詢所有模板的標籤、資源和使用人數
       const templateIds = templates.map(t => t.id);
-      const [templateTags, templateResources] = await Promise.all([
+      const [templateTags, templateResources, templateCounts] = await Promise.all([
         prismaClient.entity_tags.findMany({
           where: {
             entity_type: 'practice_template',
@@ -243,8 +257,18 @@ export async function getTemplates(
               }
             }
           }
+        }),
+        prismaClient.practices.groupBy({
+          by: ['template_id'],
+          where: { template_id: { in: templateIds } },
+          _count: { id: true }
         })
       ]);
+
+      const countByTemplateId = new Map<number, number>();
+      for (const row of templateCounts) {
+        if (row.template_id !== null) countByTemplateId.set(row.template_id, row._count.id);
+      }
 
       // 建立 templateId -> tagNames 的映射
       const tagsByTemplateId = new Map<number, string[]>();
@@ -275,9 +299,10 @@ export async function getTemplates(
         frequencyMaxDays: t.frequency_max_days,
         durationDays: t.duration_days,
         sessionDurationMinutes: t.session_duration_minutes,
-        practiceTimePeriods: t.practice_time_periods || [],
+        practiceTimePeriods: sanitizePracticeTimePeriods(t.practice_time_periods),
         suggestedTags: tagsByTemplateId.get(t.id) || [],
         resources: resourcesByTemplateId.get(t.id),
+        answerCount: countByTemplateId.get(t.id) ?? 0,
         createdAt: t.created_at?.toISOString() || new Date().toISOString()
       }));
 
@@ -309,6 +334,7 @@ export async function getTemplates(
 
   const entities: PracticeTemplateEntity[] = paginatedTemplates.map(t => ({
     ...t,
+    answerCount: 0,
     createdAt: new Date().toISOString()
   }));
 
@@ -324,8 +350,9 @@ export async function getTemplateById(
 ): Promise<ApiSuccessResponse<PracticeTemplateEntity | null>> {
   try {
     const template = await prismaClient.practice_templates.findFirst({
-      where: { external_id: id },
+      where: { external_id: id, ...PUBLIC_TEMPLATE_WHERE },
       include: {
+        organization: { select: { id: true, name: true, bio: true, external_link: true } },
         practice_template_categories: {
           include: {
             content_categories: {
@@ -337,8 +364,8 @@ export async function getTemplateById(
     });
 
     if (template) {
-      // 查詢模板的標籤和資源
-      const [templateTags, templateResources] = await Promise.all([
+      // 查詢模板的標籤、資源和使用人數
+      const [templateTags, templateResources, answerCount] = await Promise.all([
         prismaClient.entity_tags.findMany({
           where: {
             entity_type: 'practice_template',
@@ -362,7 +389,8 @@ export async function getTemplateById(
               }
             }
           }
-        })
+        }),
+        prismaClient.practices.count({ where: { template_id: template.id } })
       ]);
 
       // 轉換資源格式
@@ -381,9 +409,16 @@ export async function getTemplateById(
         frequencyMaxDays: template.frequency_max_days,
         durationDays: template.duration_days,
         sessionDurationMinutes: template.session_duration_minutes,
-        practiceTimePeriods: template.practice_time_periods || [],
+        practiceTimePeriods: sanitizePracticeTimePeriods(template.practice_time_periods),
         suggestedTags: templateTags.map(et => et.tags.name),
         resources: resources.length > 0 ? resources : undefined,
+        organization: template.organization ? {
+          id: template.organization.id,
+          name: template.organization.name,
+          bio: template.organization.bio,
+          externalLink: template.organization.external_link
+        } : undefined,
+        answerCount,
         createdAt: template.created_at?.toISOString() || new Date().toISOString()
       });
     }
@@ -397,6 +432,7 @@ export async function getTemplateById(
   if (defaultTemplate) {
     return createSuccessResponse({
       ...defaultTemplate,
+      answerCount: 0,
       createdAt: new Date().toISOString()
     });
   }
@@ -413,15 +449,13 @@ export async function getTemplateCategories(): Promise<ApiSuccessResponse<string
     const categories = await prismaClient.content_categories.findMany({
       where: {
         practice_template_categories: {
-          some: {}
+          some: { practice_templates: PUBLIC_TEMPLATE_WHERE }
         }
       },
       select: { name: true }
     });
 
-    if (categories.length > 0) {
-      return createSuccessResponse(categories.map(c => c.name));
-    }
+    return createSuccessResponse(categories.map(c => c.name));
   } catch (error) {
     loggerService.warn('Failed to get template categories from database', { error });
   }
@@ -456,8 +490,7 @@ export async function getRandomTemplates(
 
   try {
     // 基本查詢條件
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const where: any = {};
+    const where: Prisma.practice_templatesWhereInput = { ...PUBLIC_TEMPLATE_WHERE };
 
     // 如果有分類過濾，透過關聯表查詢
     if (category) {
@@ -484,10 +517,14 @@ export async function getRandomTemplates(
       }
     });
 
+    if (templates.length === 0) {
+      return createSuccessResponse([]);
+    }
+
     if (templates.length > 0) {
-      // 查詢所有模板的標籤和資源
+      // 查詢所有模板的標籤、資源和使用人數
       const templateIds = templates.map(t => t.id);
-      const [templateTags, templateResources] = await Promise.all([
+      const [templateTags, templateResources, templateCounts] = await Promise.all([
         prismaClient.entity_tags.findMany({
           where: {
             entity_type: 'practice_template',
@@ -511,8 +548,18 @@ export async function getRandomTemplates(
               }
             }
           }
+        }),
+        prismaClient.practices.groupBy({
+          by: ['template_id'],
+          where: { template_id: { in: templateIds } },
+          _count: { id: true }
         })
       ]);
+
+      const countByTemplateId = new Map<number, number>();
+      for (const row of templateCounts) {
+        if (row.template_id !== null) countByTemplateId.set(row.template_id, row._count.id);
+      }
 
       // 建立 templateId -> tagNames 的映射
       const tagsByTemplateId = new Map<number, string[]>();
@@ -543,9 +590,10 @@ export async function getRandomTemplates(
         frequencyMaxDays: t.frequency_max_days,
         durationDays: t.duration_days,
         sessionDurationMinutes: t.session_duration_minutes,
-        practiceTimePeriods: t.practice_time_periods || [],
+        practiceTimePeriods: sanitizePracticeTimePeriods(t.practice_time_periods),
         suggestedTags: tagsByTemplateId.get(t.id) || [],
         resources: resourcesByTemplateId.get(t.id),
+        answerCount: countByTemplateId.get(t.id) ?? 0,
         createdAt: t.created_at?.toISOString() || new Date().toISOString()
       }));
 
@@ -572,6 +620,7 @@ export async function getRandomTemplates(
 
   const entities: PracticeTemplateEntity[] = selected.map(t => ({
     ...t,
+    answerCount: 0,
     createdAt: new Date().toISOString()
   }));
 
@@ -615,6 +664,41 @@ export interface UpdateTemplateInput {
 export async function createTemplate(
   input: CreateTemplateInput
 ): Promise<ApiSuccessResponse<PracticeTemplateEntity>> {
+  // 使用事務確保原子性
+  const entity = await prismaClient.$transaction(async (tx) => createTemplateCore(tx, input));
+
+  loggerService.info('Practice template created', { templateId: entity.id, title: entity.title });
+
+  return createSuccessResponse(entity);
+}
+
+/**
+ * 拆段批次建立模板（daodaoedu/daodao#141）
+ * 所有段落在同一交易內建立，任一失敗全部回滾；回傳順序與送出一致
+ */
+export async function batchCreateTemplates(
+  inputs: CreateTemplateInput[]
+): Promise<ApiSuccessResponse<{ templates: PracticeTemplateEntity[] }>> {
+  const templates = await prismaClient.$transaction(async (tx) => {
+    const results: PracticeTemplateEntity[] = [];
+    for (const input of inputs) {
+      results.push(await createTemplateCore(tx, input));
+    }
+    return results;
+  });
+
+  loggerService.info('Practice templates batch created', { count: templates.length, templateIds: templates.map(t => t.id) });
+
+  return createSuccessResponse({ templates });
+}
+
+/**
+ * 建立模板的核心（交易內執行）：模板 + 分類 + 標籤，使用 upsert 避免競爭條件
+ */
+async function createTemplateCore(
+  tx: Prisma.TransactionClient,
+  input: CreateTemplateInput
+): Promise<PracticeTemplateEntity> {
   const {
     title,
     practiceAction,
@@ -627,8 +711,7 @@ export async function createTemplate(
     suggestedTags = []
   } = input;
 
-  // 使用事務確保原子性
-  const template = await prismaClient.$transaction(async (tx) => {
+  const template = await (async () => {
     // 創建模板（讓資料庫自動生成 ID）
     const newTemplate = await tx.practice_templates.create({
       data: {
@@ -674,11 +757,9 @@ export async function createTemplate(
     }
 
     return newTemplate;
-  });
+  })();
 
-  loggerService.info('Practice template created', { templateId: template.id, title });
-
-  return createSuccessResponse({
+  return {
     id: template.external_id || String(template.id),
     title: template.title,
     practiceAction: template.practice_action || undefined,
@@ -687,10 +768,11 @@ export async function createTemplate(
     frequencyMaxDays: template.frequency_max_days,
     durationDays: template.duration_days,
     sessionDurationMinutes: template.session_duration_minutes,
-    practiceTimePeriods: template.practice_time_periods || [],
+    practiceTimePeriods: sanitizePracticeTimePeriods(template.practice_time_periods),
     suggestedTags,
+    answerCount: 0,
     createdAt: template.created_at?.toISOString() || new Date().toISOString()
-  });
+  };
 }
 
 /**
@@ -715,7 +797,7 @@ export async function updateTemplate(
 
   // 查找模板
   const existingTemplate = await prismaClient.practice_templates.findFirst({
-    where: { external_id: id }
+    where: { external_id: id, ...PUBLIC_TEMPLATE_WHERE }
   });
 
   if (!existingTemplate) {
@@ -726,7 +808,7 @@ export async function updateTemplate(
   await prismaClient.$transaction(async (tx) => {
     // 更新模板基本資料
     await tx.practice_templates.update({
-      where: { id: existingTemplate.id },
+      where: { id: existingTemplate.id, ...PUBLIC_TEMPLATE_WHERE },
       data: {
         ...(title !== undefined && { title }),
         ...(practiceAction !== undefined && { practice_action: practiceAction }),
@@ -788,6 +870,11 @@ export async function updateTemplate(
         });
       }
     }
+  }).catch((error: unknown) => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      throw new NotFoundError('實踐模板不存在');
+    }
+    throw error;
   });
 
   // 重新查詢完整資料
@@ -806,7 +893,7 @@ export async function deleteTemplate(
 ): Promise<ApiSuccessResponse<{ deleted: boolean }>> {
   // 查找模板
   const existingTemplate = await prismaClient.practice_templates.findFirst({
-    where: { external_id: id }
+    where: { external_id: id, ...PUBLIC_TEMPLATE_WHERE }
   });
 
   if (!existingTemplate) {
@@ -825,9 +912,14 @@ export async function deleteTemplate(
       }
     }),
     prismaClient.practice_templates.delete({
-      where: { id: existingTemplate.id }
+      where: { id: existingTemplate.id, ...PUBLIC_TEMPLATE_WHERE }
     })
-  ]);
+  ]).catch((error: unknown) => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+      throw new NotFoundError('實踐模板不存在');
+    }
+    throw error;
+  });
 
   loggerService.info('Practice template deleted', { templateId: existingTemplate.id });
 
@@ -859,7 +951,7 @@ export async function getTemplateUsageStats(
   try {
     // 查找模板
     const template = await prismaClient.practice_templates.findFirst({
-      where: { external_id: templateId },
+      where: { external_id: templateId, ...PUBLIC_TEMPLATE_WHERE },
       select: {
         id: true,
         external_id: true,
@@ -944,6 +1036,7 @@ export async function getPopularTemplates(
       by: ['template_id'],
       where: {
         template_id: { not: null },
+        practice_templates: PUBLIC_TEMPLATE_WHERE,
         deleted_at: null
       },
       _count: { id: true },
@@ -963,7 +1056,7 @@ export async function getPopularTemplates(
 
     // 3. 查詢模板詳細資料
     const templates = await prismaClient.practice_templates.findMany({
-      where: { id: { in: sortedTemplateIds } },
+      where: { id: { in: sortedTemplateIds }, ...PUBLIC_TEMPLATE_WHERE },
       include: {
         practice_template_categories: {
           include: {
@@ -1026,6 +1119,11 @@ export async function getPopularTemplates(
     // 建立 templateId -> template 的映射
     const templateById = new Map(templates.map(t => [t.id, t]));
 
+    const countByTemplateId = new Map<number, number>();
+    for (const uc of usageCounts) {
+      if (uc.template_id !== null) countByTemplateId.set(uc.template_id, uc._count.id);
+    }
+
     // 5. 按使用次數順序組裝結果
     const entities: PracticeTemplateEntity[] = sortedTemplateIds
       .map(id => templateById.get(id))
@@ -1039,9 +1137,10 @@ export async function getPopularTemplates(
         frequencyMaxDays: t.frequency_max_days,
         durationDays: t.duration_days,
         sessionDurationMinutes: t.session_duration_minutes,
-        practiceTimePeriods: t.practice_time_periods || [],
+        practiceTimePeriods: sanitizePracticeTimePeriods(t.practice_time_periods),
         suggestedTags: tagsByTemplateId.get(t.id) || [],
         resources: resourcesByTemplateId.get(t.id),
+        answerCount: countByTemplateId.get(t.id) ?? 0,
         createdAt: t.created_at?.toISOString() || new Date().toISOString()
       }));
 

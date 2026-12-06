@@ -10,6 +10,7 @@
  */
 
 import { prisma } from './database/prisma.service';
+import { PUBLIC_RESOURCE_WHERE } from '../constants/resource-visibility';
 import type { Prisma } from '../../generated/prisma';
 import idConverter, { EntityType } from './id-converter.service';
 import {
@@ -29,12 +30,7 @@ import {
   GetMentionCandidatesParams,
   MentionCandidate
 } from '../types/comment.types';
-import {
-  NotFoundError,
-  ForbiddenError,
-  BadRequestError,
-  InternalServerError
-} from '../middleware/error.middleware';
+import { AppError, NotFoundError, ForbiddenError, BadRequestError, InternalServerError } from '../middleware/error.middleware';
 import {
   ApiSuccessResponse
 } from '../types/api-response.types';
@@ -44,6 +40,9 @@ import { notificationEventService } from './notification-event.service';
 import { NOTIFICATION_TYPES } from '../constants/notification-type';
 import { loggerService } from './logging/logger.service';
 import { privacyService } from './privacy.service';
+import { canViewCommentSubject } from './comment-visibility';
+import { resolveCommentAuthorRole, toAuthorRoleView } from './comment-author-role';
+import { challengeAclService } from './challenge-acl.service';
 
 /**
  * Comment Service Class
@@ -70,7 +69,10 @@ export class CommentService implements CommentServiceInterface {
         // Validate target entity exists and get internal ID
         const targetEntity = await idConverter.getTargetEntity(targetType as EntityType, targetId);
         const internalTargetId = targetEntity.id;
-        
+
+        // 共同挑戰內容僅參與者可留言（challenge-witnessing ACL）
+        await challengeAclService.assertChallengeCommentAllowed(targetType, internalTargetId, userId);
+
         // Validate parent comment if provided
         let parentComment: Awaited<ReturnType<typeof tx.comments.findUnique>> | null = null;
         if (parentId) {
@@ -101,7 +103,9 @@ export class CommentService implements CommentServiceInterface {
           content,
           visibility: visibility as string,
           parent_id: parentId || null,
-          user_id: userId
+          user_id: userId,
+          // 留言當時身分（daodao#576 FR-008）：寫入當下判定，之後身分變更不回頭改
+          author_role: await resolveCommentAuthorRole(tx, { targetType, targetInternalId: internalTargetId, userId })
         };
 
         const createdComment = await tx.comments.create({
@@ -274,7 +278,8 @@ export class CommentService implements CommentServiceInterface {
         return createSuccessResponse(formattedComment);
         
       } catch (error) {
-        if (error instanceof NotFoundError || error instanceof BadRequestError) {
+        // 業務錯誤（404／400／403 等 AppError）原樣往外拋，例如共同挑戰的留言 ACL（僅參與者可留言）
+        if (error instanceof AppError) {
           throw error;
         }
         throw new InternalServerError(`Failed to create comment: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -719,11 +724,11 @@ export class CommentService implements CommentServiceInterface {
       }
 
       case 'resource': {
-        const resource = await prisma.resources.findUnique({
-          where: { id: internalId },
+        const resource = await prisma.resources.findFirst({
+          where: { id: internalId, ...PUBLIC_RESOURCE_WHERE, deleted_at: null },
           select: { id: true, created_by: true }
         });
-        if (resource) {
+        if (resource && resource.created_by !== null) {
           entity = { id: resource.id, user_id: resource.created_by };
         }
         break;
@@ -731,7 +736,7 @@ export class CommentService implements CommentServiceInterface {
 
       case 'practice': {
         const practice = await prisma.practices.findUnique({
-          where: { id: internalId },
+          where: { id: internalId, deleted_at: null },
           select: { id: true, user_id: true }
         });
         if (practice) {
@@ -742,7 +747,7 @@ export class CommentService implements CommentServiceInterface {
 
       case 'checkin': {
         const checkin = await prisma.practice_checkins.findUnique({
-          where: { id: internalId },
+          where: { id: internalId, practices: { deleted_at: null } },
           select: { id: true, user_id: true }
         });
         if (checkin) {
@@ -788,51 +793,15 @@ export class CommentService implements CommentServiceInterface {
     entity: TargetEntity,
     mentorRelations?: MentorParticipantRelation[]
   ): Promise<boolean> {
-    // Public comments are visible to everyone
-    if (comment.visibility === 'public') {
-      return true;
+    if (canViewCommentSubject(comment, currentUser, entity.user_id)) return true;
+    let relations = mentorRelations;
+    if (currentUser?.role === '4' && !relations) {
+      relations = await prisma.mentor_participants.findMany({
+        where: { mentor_id: Number(currentUser.id) }
+      });
     }
-
-    // Anonymous users cannot see private comments
-    if (!currentUser || !currentUser.id) {
-      return false;
-    }
-
-    const commentUserId = Number(comment.user_id);
-    const currentUserId = Number(currentUser.id);
-    const entityUserId = Number(entity.user_id);
-
-    // Comment owner can always see their own comments
-    if (commentUserId === currentUserId) {
-      return true;
-    }
-
-    // Target entity owner can see all comments on their content
-    if (entityUserId === currentUserId) {
-      return true;
-    }
-
-    // Mentors can see their participants' comments
-    if (currentUser.role === '4') {
-      let relations = mentorRelations;
-      
-      if (!relations) {
-        const mentorParticipants = await prisma.mentor_participants.findMany({
-          where: { mentor_id: currentUserId }
-        });
-        relations = mentorParticipants.map(rel => ({
-          mentor_id: rel.mentor_id,
-          participant_id: rel.participant_id
-        }));
-      }
-
-      const participantIds = new Set(relations.map(rel => Number(rel.participant_id)));
-      if (participantIds.has(commentUserId)) {
-        return true;
-      }
-    }
-
-    return false;
+    return canViewCommentSubject(comment, currentUser, entity.user_id,
+      new Set((relations ?? []).map(relation => Number(relation.participant_id))));
   }
 
   /**
@@ -1023,15 +992,19 @@ export class CommentService implements CommentServiceInterface {
     if (targetType === 'practice') {
       const practice = await prisma.practices.findUnique({
         where: { id: internalTargetId },
-        select: { user_id: true, visibility: true, privacy_status: true },
+        select: { user_id: true, status: true, privacy_status: true },
       });
       if (!practice) {
         throw new NotFoundError('practice not found');
       }
+      const ps = practice.privacy_status ?? 'public';
+      if (ps === 'delayed') {
+        return practice.status === 'completed' || currentUserId === practice.user_id;
+      }
       return privacyService.canAccessContent(
         currentUserId,
         practice.user_id,
-        practice.visibility ?? practice.privacy_status ?? 'public'
+        ps
       );
     }
 
@@ -1040,17 +1013,21 @@ export class CommentService implements CommentServiceInterface {
         where: { id: internalTargetId },
         select: {
           practices: {
-            select: { user_id: true, visibility: true, privacy_status: true },
+            select: { user_id: true, status: true, privacy_status: true },
           },
         },
       });
       if (!checkin?.practices) {
         throw new NotFoundError('checkin not found');
       }
+      const ps = checkin.practices.privacy_status ?? 'public';
+      if (ps === 'delayed') {
+        return checkin.practices.status === 'completed' || currentUserId === checkin.practices.user_id;
+      }
       return privacyService.canAccessContent(
         currentUserId,
         checkin.practices.user_id,
-        checkin.practices.visibility ?? checkin.practices.privacy_status ?? 'public'
+        ps
       );
     }
 
@@ -1215,6 +1192,7 @@ export class CommentService implements CommentServiceInterface {
       createdAt: comment.created_at || new Date(),
       updatedAt: comment.updated_at || new Date(),
       parent_id: comment.parent_id,
+      authorRole: toAuthorRoleView(comment.author_role),
       user,
       replies: []
     };

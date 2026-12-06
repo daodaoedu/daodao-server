@@ -9,6 +9,8 @@
  * 冪等性保證：只處理 processed_at IS NULL 的事件，處理完即標記 processed_at。
  */
 
+import { NOTIFICATION_TYPES } from '../constants/notification-type';
+import { chatNotificationAccessService } from '../services/chat-notification-access.service';
 import { Worker, Job } from 'bullmq';
 import { getQueueConnection } from './connection';
 import { loggerService } from '../services/logging/logger.service';
@@ -49,21 +51,37 @@ async function processNotificationInAppJob(job: Job<NotificationInAppJobData>): 
       count: events.length
     });
 
+    const now = new Date();
+    const processedIds: number[] = [];
+
+    // Retire pending legacy digests without turning them into in-app notifications.
+    // Email delivery is handled independently by the cohort digest scheduler.
     // 2. 按 recipient_id 分組
     const byRecipient = new Map<number, typeof events>();
     for (const event of events) {
+      if (event.type === NOTIFICATION_TYPES.COHORT_WEEKLY_DIGEST) {
+        processedIds.push(event.id);
+        continue;
+      }
       const list = byRecipient.get(event.recipient_id) ?? [];
       list.push(event);
       byRecipient.set(event.recipient_id, list);
     }
 
-    const now = new Date();
-    const processedIds: number[] = [];
-
     // 3. 對每位 recipient 逐一處理
     for (const [recipientId, recipientEvents] of byRecipient) {
-      const p1Events = recipientEvents.filter((e) => e.priority === 'P1');
-      const p2Events = recipientEvents.filter((e) => e.priority === 'P2');
+      // 聊天室通知送達前再確認收件人仍在聊天室內；已無權限的事件標記處理完、不建立通知
+      const deliverable = await chatNotificationAccessService.dropInaccessibleChatNotifications(
+        recipientId,
+        recipientEvents,
+        NOTIFICATION_TYPES.CHAT_MESSAGE
+      );
+      const deliverableIds = new Set(deliverable.map((e) => e.id));
+      for (const event of recipientEvents) {
+        if (!deliverableIds.has(event.id)) processedIds.push(event.id);
+      }
+      const p1Events = deliverable.filter((e) => e.priority === 'P1');
+      const p2Events = deliverable.filter((e) => e.priority === 'P2');
 
       // ── P1：每條事件各自寫一筆 notification ──────────────────────────────
       for (const event of p1Events) {

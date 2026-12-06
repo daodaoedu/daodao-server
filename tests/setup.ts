@@ -1,4 +1,25 @@
 import { config } from 'dotenv';
+import { installSupertestLoopback } from './utils/supertest-loopback';
+
+installSupertestLoopback();
+
+// Route/service tests mock infrastructure. Importing the real Redis singleton
+// opens a socket even when the test never calls it. Tests that exercise Redis
+// behavior must supply their own explicit mock (or unmock for a live test).
+jest.mock('@/services/database/redis.service', () => {
+  const unconfigured = () => {
+    throw new Error('Configure an explicit Redis mock for this test');
+  };
+  const redis = {
+    get: jest.fn(unconfigured),
+    set: jest.fn(unconfigured),
+    setex: jest.fn(unconfigured),
+    del: jest.fn(unconfigured),
+    exists: jest.fn(unconfigured),
+    mget: jest.fn(unconfigured),
+  };
+  return { __esModule: true, default: redis, redis, redisDisconnect: jest.fn() };
+});
 
 // Load test environment variables
 config({ path: '.env.test' });
@@ -10,6 +31,10 @@ process.env.SESSION_SECRET = 'test-session-secret';
 process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://test:test@localhost:5432/daodao_test';
 process.env.MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/daodao_test';
 process.env.REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379/1';
+process.env.FUTURE_LETTER_ACTIVE_KEY_VERSION = 'test-v1';
+process.env.FUTURE_LETTER_ENCRYPTION_KEYS = JSON.stringify({
+  'test-v1': Buffer.alloc(32, 7).toString('base64'),
+});
 
 // Disable console logs during tests unless explicitly needed
 if (process.env.DEBUG_TESTS !== 'true') {

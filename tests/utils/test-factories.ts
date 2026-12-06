@@ -39,6 +39,7 @@ export const createTestUser = (overrides: Partial<any> = {}) => {
     updated_by: overrides.updated_by || null,
     updated_at: overrides.updated_at || new Date(),
     is_active: overrides.is_active ?? true,
+    verified_login_email: overrides.verified_login_email ?? null,
     verified: overrides.verified ?? false,
     verified_at: overrides.verified_at || null,
     custom_id: overrides.custom_id || null,
@@ -52,6 +53,7 @@ export const createTestUser = (overrides: Partial<any> = {}) => {
     activity_stats_id: overrides.activity_stats_id || null,
     custom_position: overrides.custom_position || null,
     hide_connections_count: overrides.hide_connections_count ?? false,
+    last_lighthouse_organization_id: overrides.last_lighthouse_organization_id ?? null,
     ...overrides
   };
 };

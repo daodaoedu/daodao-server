@@ -8,15 +8,10 @@ import { z } from 'zod';
 import { registry } from '../config/openapi-registry';
 import { practiceController } from '../controllers/practice.controller';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { requireAdmin } from '../middleware/permission.middleware';
 import { validate } from '../middleware/validation.middleware';
 import upload from '../middleware/multer.middleware';
-import { withOnboardingHook } from '../middleware/onboarding-hook.middleware';
-import { OnboardingTask } from '../types/onboarding.types';
-import type { CreationMethod } from '../types/onboarding.types';
-import {
-  isCreatedPracticeResponse,
-  isFirstCheckInResponse,
-} from '../utils/onboarding-task-completion';
+import { enforcePracticeCohortContentLifecycle } from '../middleware/cohort-content-lifecycle.middleware';
 import {
   practiceQuerySchema,
   myPracticesQuerySchema,
@@ -27,6 +22,10 @@ import {
   updateCheckInSchema,
   updateCheckInApiResponseSchema,
   createPracticeSchema,
+  batchCreatePracticeSchema,
+  batchCreatePracticesApiResponseSchema,
+  batchCreatePracticeTemplateSchema,
+  batchCreatePracticeTemplatesApiResponseSchema,
   updatePracticeSchema,
   checkInSchema,
   checkInQuerySchema,
@@ -43,12 +42,19 @@ import {
   toggleFavoriteApiResponseSchema,
   recordShareApiResponseSchema,
   recordViewApiResponseSchema,
+  recordCheckInViewApiResponseSchema,
   interactionStatsApiResponseSchema,
   userInteractionStatusApiResponseSchema,
   createPracticeApiResponseSchema,
   updatePracticeApiResponseSchema,
   operationSuccessApiResponseSchema,
   copyPracticeApiResponseSchema,
+  // Practice Summary
+  patchReflectionSchema,
+  patchNextIntentSchema,
+  patchSelectedCheckinsSchema,
+  createInsightFeedbackSchema,
+  patchSummarySettingsSchema,
   // Practice Template
   practiceTemplateQuerySchema,
   practiceTemplateParamsSchema,
@@ -62,7 +68,11 @@ import {
   deletePracticeTemplateApiResponseSchema,
   // Random Template
   randomTemplateQuerySchema,
-  randomTemplatesApiResponseSchema
+  randomTemplatesApiResponseSchema,
+  // Admin Practice
+  adminPracticeListQuerySchema,
+  adminPracticeStatusUpdateSchema,
+  adminPracticeStatusApiResponseSchema
 } from '../validators/practice.validators';
 
 // 月度日曆參數 schema
@@ -241,6 +251,40 @@ registry.registerPath({
       content: {
         'application/json': {
           schema: createPracticeApiResponseSchema
+        }
+      }
+    },
+    400: { $ref: '#/components/responses/BadRequestError' },
+    401: { $ref: '#/components/responses/UnauthorizedError' },
+    500: { $ref: '#/components/responses/InternalServerError' }
+  },
+  security: [{ bearerAuth: [] }]
+});
+
+/**
+ * POST /api/v1/practices/batch - 拆段批次建立實踐
+ */
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/practices/batch',
+  tags: ['Practice'],
+  summary: '拆段批次建立實踐',
+  description: '長天數實踐拆成 2–3 段，一次 request 在同一交易內建立多筆實踐；任一段驗證失敗整批回滾。各段開始日須接續（後段 = 前段結束日隔日），14 天開始日限制只套用於第一段。',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: batchCreatePracticeSchema
+        }
+      }
+    }
+  },
+  responses: {
+    201: {
+      description: '全部段落建立成功，回傳順序與送出一致',
+      content: {
+        'application/json': {
+          schema: batchCreatePracticesApiResponseSchema
         }
       }
     },
@@ -676,6 +720,34 @@ registry.registerPath({
 });
 
 /**
+ * POST /api/v1/practices/{id}/checkins/{checkInId}/view - 記錄打卡瀏覽
+ */
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/practices/{id}/checkins/{checkInId}/view',
+  tags: ['Practice Check-ins'],
+  summary: '記錄打卡紀錄瀏覽',
+  description: '記錄登入使用者瀏覽指定打卡紀錄的事件（同一使用者對同一筆打卡 24h 內去重），回傳該打卡目前的累計瀏覽數。',
+  request: {
+    params: updateCheckInParamsSchema
+  },
+  responses: {
+    200: {
+      description: '瀏覽事件記錄成功',
+      content: {
+        'application/json': {
+          schema: recordCheckInViewApiResponseSchema
+        }
+      }
+    },
+    401: { $ref: '#/components/responses/UnauthorizedError' },
+    404: { $ref: '#/components/responses/NotFoundError' },
+    500: { $ref: '#/components/responses/InternalServerError' }
+  },
+  security: [{ bearerAuth: [] }]
+});
+
+/**
  * GET /api/v1/practices/{id}/stats - 取得實踐互動統計
  */
 registry.registerPath({
@@ -837,7 +909,7 @@ registry.registerPath({
   path: '/api/v1/practices/templates',
   tags: ['Practice Templates'],
   summary: '取得實踐模板列表',
-  description: '取得可用的實踐模板列表，支援分頁、分類過濾和搜尋。模板提供預設的實踐配置供用戶參考。',
+  description: '只列出未封存、未刪除的官方實踐模板，支援分頁、分類過濾和搜尋。組織私有模板請使用燈塔組織模板 API。',
   request: {
     query: practiceTemplateQuerySchema
   },
@@ -911,7 +983,7 @@ registry.registerPath({
   path: '/api/v1/practices/templates/{id}',
   tags: ['Practice Templates'],
   summary: '取得單一實踐模板',
-  description: '根據模板 ID 取得單一實踐模板的詳細資訊。',
+  description: '根據模板 ID 取得未封存、未刪除的官方模板。組織私有模板或不可用模板回傳 404。',
   request: {
     params: practiceTemplateParamsSchema
   },
@@ -927,6 +999,41 @@ registry.registerPath({
     404: { $ref: '#/components/responses/NotFoundError' },
     500: { $ref: '#/components/responses/InternalServerError' }
   }
+});
+
+/**
+ * POST /api/v1/practices/templates/batch - 拆段批次建立實踐模板
+ */
+registry.registerPath({
+  method: 'post',
+  path: '/api/v1/practices/templates/batch',
+  tags: ['Practice Templates'],
+  summary: '拆段批次建立實踐模板',
+  description: '限島島管理員建立官方模板。長天數模板拆成 2–3 段，一次 request 在同一交易內建立多筆模板；模板無開始日，不驗日期接續。',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: batchCreatePracticeTemplateSchema
+        }
+      }
+    }
+  },
+  responses: {
+    201: {
+      description: '全部段落建立成功，回傳順序與送出一致',
+      content: {
+        'application/json': {
+          schema: batchCreatePracticeTemplatesApiResponseSchema
+        }
+      }
+    },
+    400: { $ref: '#/components/responses/BadRequestError' },
+    401: { $ref: '#/components/responses/UnauthorizedError' },
+    403: { $ref: '#/components/responses/ForbiddenError' },
+    500: { $ref: '#/components/responses/InternalServerError' }
+  },
+  security: [{ bearerAuth: [] }]
 });
 
 /**
@@ -1030,6 +1137,74 @@ registry.registerPath({
   security: [{ bearerAuth: [] }]
 });
 
+// ===== Admin 實踐管理（express 路由掛在 admin.routes.ts；OpenAPI 定義集中於此以維持 schema 註冊順序） =====
+
+/**
+ * GET /api/v1/admin/practices - 取得 Admin 實踐列表
+ */
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/admin/practices',
+  tags: ['Admin - Practices'],
+  summary: '取得 Admin 實踐列表',
+  description:
+    '取得全站實踐列表，包含私密（private）與尚未完成的「完成後公開」（delayed）實踐；支援狀態、隱私狀態篩選與搜尋。需要管理員權限。',
+  request: {
+    query: adminPracticeListQuerySchema
+  },
+  responses: {
+    200: {
+      description: '成功取得實踐列表',
+      content: {
+        'application/json': {
+          schema: practicesListApiResponseSchema
+        }
+      }
+    },
+    400: { $ref: '#/components/responses/BadRequestError' },
+    401: { $ref: '#/components/responses/UnauthorizedError' },
+    403: { $ref: '#/components/responses/ForbiddenError' },
+    500: { $ref: '#/components/responses/InternalServerError' }
+  },
+  security: [{ bearerAuth: [] }]
+});
+
+/**
+ * PATCH /api/v1/admin/practices/:id/status - 更新實踐狀態
+ */
+registry.registerPath({
+  method: 'patch',
+  path: '/api/v1/admin/practices/{id}/status',
+  tags: ['Admin - Practices'],
+  summary: '更新實踐狀態',
+  description: '由管理員直接更新實踐狀態（不受擁有者限制）。需要管理員權限。',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: adminPracticeStatusUpdateSchema
+        }
+      }
+    }
+  },
+  responses: {
+    200: {
+      description: '成功更新實踐狀態',
+      content: {
+        'application/json': {
+          schema: adminPracticeStatusApiResponseSchema
+        }
+      }
+    },
+    400: { $ref: '#/components/responses/BadRequestError' },
+    401: { $ref: '#/components/responses/UnauthorizedError' },
+    403: { $ref: '#/components/responses/ForbiddenError' },
+    404: { $ref: '#/components/responses/NotFoundError' },
+    500: { $ref: '#/components/responses/InternalServerError' }
+  },
+  security: [{ bearerAuth: [] }]
+});
+
 // ============================================================================
 // Express 路由定義
 // ============================================================================
@@ -1110,8 +1285,19 @@ router.get('/templates/:id',
  */
 router.post('/templates',
   authenticate,
+  requireAdmin,
   validate(createPracticeTemplateSchema, 'body'),
   practiceController.createTemplate as RequestHandler);
+
+/**
+ * POST /practices/templates/batch
+ * 拆段批次建立實踐模板（同一交易）
+ */
+router.post('/templates/batch',
+  authenticate,
+  requireAdmin,
+  validate(batchCreatePracticeTemplateSchema, 'body'),
+  practiceController.batchCreateTemplates as RequestHandler);
 
 /**
  * PUT /practices/templates/:id
@@ -1120,6 +1306,7 @@ router.post('/templates',
  */
 router.put('/templates/:id',
   authenticate,
+  requireAdmin,
   validate(practiceTemplateParamsSchema, 'params'),
   validate(updatePracticeTemplateSchema, 'body'),
   practiceController.updateTemplate as RequestHandler);
@@ -1131,6 +1318,7 @@ router.put('/templates/:id',
  */
 router.delete('/templates/:id',
   authenticate,
+  requireAdmin,
   validate(practiceTemplateParamsSchema, 'params'),
   practiceController.deleteTemplate as RequestHandler);
 
@@ -1143,6 +1331,7 @@ router.delete('/templates/:id',
  * 注意：必須在 /:id 之前定義，否則 'user' 會被當作 :id 參數
  */
 router.get('/user/:userId',
+  optionalAuth,
   validate(userPracticesParamsSchema, 'params'),
   validate(practiceQuerySchema, 'query'),
   practiceController.getUserPractices as RequestHandler);
@@ -1167,10 +1356,16 @@ router.get('/:id',
 router.post('/',
   authenticate,
   validate(createPracticeSchema, 'body'),
-  withOnboardingHook(OnboardingTask.C, practiceController.createPractice as RequestHandler, {
-    resolveCreationMethod: (req) => req.body.creationMethod,
-    shouldAdvance: (_req, body) => isCreatedPracticeResponse(body),
-  }) as RequestHandler);
+  practiceController.createPractice as RequestHandler);
+
+/**
+ * POST /practices/batch
+ * 拆段批次建立實踐（2–3 段、同一交易）
+ */
+router.post('/batch',
+  authenticate,
+  validate(batchCreatePracticeSchema, 'body'),
+  practiceController.batchCreatePractices as RequestHandler);
 
 /**
  * PUT /practices/:id
@@ -1183,7 +1378,7 @@ router.put('/:id',
   authenticate,
   validate(practiceParamsSchema, 'params'),
   validate(updatePracticeSchema, 'body'),
-  // TODO: requirePracticeOwnership middleware
+  enforcePracticeCohortContentLifecycle,
   practiceController.updatePractice as RequestHandler);
 
 /**
@@ -1195,7 +1390,7 @@ router.put('/:id',
 router.delete('/:id',
   authenticate,
   validate(practiceParamsSchema, 'params'),
-  // TODO: requirePracticeOwnership middleware
+  enforcePracticeCohortContentLifecycle,
   practiceController.deletePractice as RequestHandler);
 
 /**
@@ -1207,12 +1402,10 @@ router.delete('/:id',
  */
 router.post('/:id/checkins',
   authenticate,
-  upload.array('images', 3),
   validate(practiceParamsSchema, 'params'),
-  // TODO: requirePracticeOwnership middleware
-  withOnboardingHook(OnboardingTask.D, practiceController.createCheckIn as RequestHandler, {
-    shouldAdvance: (_req, body) => isFirstCheckInResponse(body),
-  }) as RequestHandler);
+  enforcePracticeCohortContentLifecycle,
+  upload.array('images', 3),
+  practiceController.createCheckIn as RequestHandler);
 
 /**
  * PUT /practices/:id/checkins/:checkInId
@@ -1223,8 +1416,9 @@ router.post('/:id/checkins',
  */
 router.put('/:id/checkins/:checkInId',
   authenticate,
-  upload.array('images', 3),
   validate(updateCheckInParamsSchema, 'params'),
+  enforcePracticeCohortContentLifecycle,
+  upload.array('images', 3),
   practiceController.updateCheckIn as RequestHandler);
 
 /**
@@ -1236,7 +1430,19 @@ router.put('/:id/checkins/:checkInId',
 router.delete('/:id/checkins/:checkInId',
   authenticate,
   validate(deleteCheckInParamsSchema, 'params'),
+  enforcePracticeCohortContentLifecycle,
   practiceController.deleteCheckIn as RequestHandler);
+
+/**
+ * POST /practices/:id/checkins/:checkInId/view
+ * 記錄打卡紀錄瀏覽（24h 去重）
+ * 路徑參數：id - 實踐 ID, checkInId - 簽到記錄 ID
+ * 需要身份驗證
+ */
+router.post('/:id/checkins/:checkInId/view',
+  authenticate,
+  validate(updateCheckInParamsSchema, 'params'),
+  practiceController.recordCheckInView as RequestHandler);
 
 /**
  * GET /practices/:id/checkins
@@ -1367,11 +1573,7 @@ router.get('/:id/user-status',
 router.post('/:id/copy',
   authenticate,
   validate(practiceParamsSchema, 'params'),
-  withOnboardingHook(OnboardingTask.C, practiceController.copyPractice as RequestHandler, {
-    resolveCreationMethod: () => 'copied' as CreationMethod,
-    // copyPractice always creates a new not_started practice.
-    shouldAdvance: () => true,
-  }) as RequestHandler);
+  practiceController.copyPractice as RequestHandler);
 
 /**
  * POST /practices/:id/archive
@@ -1392,5 +1594,82 @@ router.post('/:id/unarchive',
   authenticate,
   validate(practiceParamsSchema, 'params'),
   practiceController.unarchive as RequestHandler);
+
+// ============================================================================
+// 實踐總結頁功能
+// ============================================================================
+
+/**
+ * PATCH /practices/:id/reflection
+ * 更新實踐反思文字
+ * 需要身份驗證和擁有權驗證
+ */
+router.patch('/:id/reflection',
+  authenticate,
+  validate(practiceParamsSchema, 'params'),
+  validate(patchReflectionSchema, 'body'),
+  practiceController.patchReflection as RequestHandler);
+
+/**
+ * PATCH /practices/:id/next-intent
+ * 更新「接下來我想」文字，可選擇同時建立草稿
+ * 需要身份驗證和擁有權驗證
+ */
+router.patch('/:id/next-intent',
+  authenticate,
+  validate(practiceParamsSchema, 'params'),
+  validate(patchNextIntentSchema, 'body'),
+  practiceController.patchNextIntent as RequestHandler);
+
+/**
+ * PATCH /practices/:id/selected-checkins
+ * 更新精選打卡列表（最多 3 筆）
+ * 需要身份驗證和擁有權驗證
+ */
+router.patch('/:id/selected-checkins',
+  authenticate,
+  validate(practiceParamsSchema, 'params'),
+  validate(patchSelectedCheckinsSchema, 'body'),
+  practiceController.patchSelectedCheckins as RequestHandler);
+
+/**
+ * GET /practices/:id/summary
+ * 取得實踐總結頁資料；本人看完整版，訪客僅在已結束且公開時可讀
+ * OpenAPI 註冊見 practice-helpers.routes.ts
+ */
+router.get('/:id/summary',
+  optionalAuth,
+  validate(practiceParamsSchema, 'params'),
+  practiceController.getPracticeSummary as RequestHandler);
+
+/**
+ * PATCH /practices/:id/summary-settings
+ * 更新總結公開與逐筆隱藏設定（僅本人、僅已結束）
+ */
+router.patch('/:id/summary-settings',
+  authenticate,
+  validate(practiceParamsSchema, 'params'),
+  validate(patchSummarySettingsSchema, 'body'),
+  practiceController.patchSummarySettings as RequestHandler);
+
+/**
+ * POST /practices/:id/summary/first-view
+ * 記錄本人首次開啟總結（慶祝動畫只播一次）
+ */
+router.post('/:id/summary/first-view',
+  authenticate,
+  validate(practiceParamsSchema, 'params'),
+  practiceController.recordSummaryFirstView as RequestHandler);
+
+/**
+ * POST /practices/:id/insight-feedback
+ * 建立 AI 洞察回饋
+ * 需要身份驗證和擁有權驗證
+ */
+router.post('/:id/insight-feedback',
+  authenticate,
+  validate(practiceParamsSchema, 'params'),
+  validate(createInsightFeedbackSchema, 'body'),
+  practiceController.createInsightFeedback as RequestHandler);
 
 export default router;

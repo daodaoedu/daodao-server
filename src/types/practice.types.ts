@@ -7,11 +7,12 @@
  */
 
 import { Request, Response } from 'express';
+import type { AllowedPracticeTimePeriod } from '../utils/practice-time-periods';
 
 // Core enums and basic types - 基於 Prisma schema
 export type PracticeStatus = 'draft' | 'not_started' | 'active' | 'completed' | 'archived';
 export type CheckInMood = 'give_up' | 'frustrated' | 'bored' | 'neutral' | 'good' | 'happy';
-export type PracticeTimePeriod = 'morning' | 'afternoon' | 'evening' | 'night';
+export type PracticeTimePeriod = AllowedPracticeTimePeriod;
 export type SortField = 'createdAt' | 'updatedAt' | 'likeCount';
 export type SortOrder = 'asc' | 'desc';
 export type EventType = 'practice';
@@ -46,15 +47,29 @@ export interface PracticeProgressConfig {
 
 // Practice resource response interface
 export interface PracticeResourceEntity {
+  relevantDate?: string | null;
   id: string;
   name: string;
   url?: string;
+  /** 指定第幾天使用（1 = 開始日當天；null 代表整段實踐期間皆可使用） */
+  dayNumber?: number | null;
+  /** 教練加入的資源（本期草稿由模板帶入），學員不可移除或修改 */
+  isLocked?: boolean;
 }
 
 // Core practice entity interface - 基於 Prisma schema practices 表
 export interface PracticeEntity {
+  expectedOutcome?: string;
+  expectedOutcomeShared?: boolean;
+  isCohortPractice?: boolean;
+  /** 場次來源實踐不可複製，包含已解除場次關聯的實踐（只在詳情回傳） */
+  isCopyRestricted?: boolean;
   id: string;
   title: string;
+  /** 是否為共同挑戰實踐（名稱／期間／隱私鎖定、不可複製；只在詳情回傳） */
+  isChallenge?: boolean;
+  /** 燈塔場次實踐：隱私由場次統一設定，學員不可修改（只在詳情回傳） */
+  isCohortPrivacyLocked?: boolean;
   practiceAction?: string;
   startDate?: string;
   endDate?: string;
@@ -85,6 +100,16 @@ export interface PracticeEntity {
     commentCount: number;
   };
   checkIns?: CheckInEntity[];
+  /** 使用者的實踐反思文字（DB 欄位已存在，供總結頁顯示） */
+  reflection?: string;
+  /** 「接下來我想」文字，實踐總結頁使用 */
+  nextIntent?: string;
+  /** 使用者精選的打卡 ID 列表，實踐總結頁使用 */
+  selectedCheckInIds?: string[];
+  /** 使用者對 AI 洞察的回饋 */
+  insightFeedback?: { type: 'positive' | 'negative'; reasons?: string[] } | null;
+  /** 打卡筆記平均字數，實踐總結頁使用 */
+  avgWords?: number;
 }
 
 // Check-in entity interface - 基於 Prisma schema practice_checkins 表
@@ -98,6 +123,8 @@ export interface CheckInEntity {
   imageUrls: string[];
   ogImageUrl: string | null;
   tags: string[];
+  /** 累計瀏覽數（同一使用者 24h 內只計一次） */
+  viewCount: number;
   createdAt: string;
   updatedAt?: string;
 }
@@ -141,6 +168,7 @@ export interface CreatePracticeRequest {
   resources?: Array<{
     name: string;
     url?: string;
+    dayNumber?: number | null;
   }>;
   isDraft?: boolean;
   privacyStatus?: 'private' | 'public' | 'delayed';
@@ -150,7 +178,19 @@ export interface CreatePracticeRequest {
   creationMethod?: 'self_created' | 'copied' | 'action_generator';
 }
 
+/** 拆段批次建立請求（daodaoedu/daodao#141）：2–3 段依序、日期接續 */
+export interface BatchCreatePracticeRequest {
+  segments: CreatePracticeRequest[];
+}
+
+/** 拆段批次建立結果：與送出順序一致 */
+export interface BatchCreatePracticesResult {
+  practices: PracticeEntity[];
+}
+
 export interface UpdatePracticeRequest {
+  expectedOutcome?: string | null;
+  expectedOutcomeShared?: boolean;
   title?: string;
   practiceAction?: string;
   startDate?: string;
@@ -162,6 +202,9 @@ export interface UpdatePracticeRequest {
   otherContext?: string;
   tags?: string[];
   resources?: Array<{
+    id?: string;
+    relevantDate?: string | null;
+    dayNumber?: number | null;
     name: string;
     url?: string;
   }>;
@@ -232,6 +275,8 @@ export interface FavoriteEventRequest {
 
 // Query parameter interfaces
 export interface PracticeQueryParams {
+  /** Authenticated requester, supplied by controllers, never from query parameters. */
+  commentViewer?: { id: number; role: string };
   page?: number;
   limit?: number;
   search?: string;
@@ -243,6 +288,10 @@ export interface PracticeQueryParams {
   excludePrivate?: boolean;
   /** 排除非公開實踐：private 全排除，delayed + 未完成也排除 */
   excludeNonPublic?: boolean;
+  /** 依隱私狀態篩選（admin 用）：private / public / delayed */
+  privacyStatus?: string;
+  /** status='all' 時是否連 archived 一併回傳（admin 用） */
+  includeArchived?: boolean;
 }
 
 export interface CheckInQueryParams {
