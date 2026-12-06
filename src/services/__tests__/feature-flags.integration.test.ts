@@ -29,7 +29,9 @@ localSuite('feature registry PostgreSQL release and transaction contract', () =>
       CREATE TABLE feature_flag_organizations (feature_key varchar(64) REFERENCES feature_flags(key) ON DELETE CASCADE, organization_id integer REFERENCES organization(id) ON DELETE CASCADE, PRIMARY KEY(feature_key,organization_id));
       CREATE TABLE audit_logs (id serial PRIMARY KEY, admin_id integer NOT NULL CHECK (admin_id > 0), action_type text NOT NULL, target_resource text NOT NULL, target_id text, old_value jsonb, new_value jsonb, ip_address inet, user_agent text);`);
     await client.query("INSERT INTO feature_flags (key,name) VALUES ('legacyFlag','Existing flag')");
-    const migration = readFileSync(resolve(__dirname, '../../../../daodao-storage/migrate/sql/112_feature_flag_revision_stewardship.sql'), 'utf8');
+    // CI checks out its immutable storage pin under _storage; local runs must select their storage root explicitly.
+    const storageRoot = process.env.FEATURE_FLAGS_TEST_STORAGE_ROOT ?? resolve(__dirname, '../../../_storage');
+    const migration = readFileSync(resolve(storageRoot, 'migrate/sql/112_feature_flag_revision_stewardship.sql'), 'utf8');
     await client.query(migration);
     await client.query(migration); // The additive migration is safe to rerun.
     expect((await client.query("SELECT revision, owner, review_date FROM feature_flags WHERE key='legacyFlag'")).rows).toEqual([{ revision: 1, owner: null, review_date: null }]);
