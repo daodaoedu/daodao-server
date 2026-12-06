@@ -6559,7 +6559,7 @@ components:
           default: 1
           description: 分頁頁碼，從 1 開始
           example: 1
-          examples: &ref_72
+          examples: &ref_74
             - 1
             - 2
             - 5
@@ -6570,7 +6570,7 @@ components:
           default: 20
           description: 每頁顯示的想法數量（1-100）
           example: 20
-          examples: &ref_73
+          examples: &ref_75
             - 10
             - 20
             - 50
@@ -6578,7 +6578,7 @@ components:
           type: string
           description: 搜尋關鍵詞，用於內容搜尋
           example: React
-          examples: &ref_74
+          examples: &ref_76
             - React
             - 學習
             - 開源專案
@@ -6586,7 +6586,7 @@ components:
           type: string
           description: 標籤篩選條件，多個標籤用逗號分隔
           example: 前端,React
-          examples: &ref_75
+          examples: &ref_77
             - 前端,React
             - 學習,教育
             - 開源
@@ -6594,7 +6594,7 @@ components:
           type: string
           description: 篩選特定使用者的想法
           example: 123e4567-e89b-12d3-a456-426614174000
-          examples: &ref_76
+          examples: &ref_78
             - 123e4567-e89b-12d3-a456-426614174000
             - user123
         status:
@@ -6606,7 +6606,7 @@ components:
             - all
           description: 想法狀態篩選：active (僅顯示活躍想法)、draft (僅顯示草稿想法)、archived (僅顯示歸檔想法)、all (顯示所有狀態)
           example: active
-          examples: &ref_77
+          examples: &ref_79
             - active
             - draft
             - archived
@@ -6620,7 +6620,7 @@ components:
           default: createdAt
           description: 排序欄位：createdAt (按創建時間)、updatedAt (按更新時間)、likeCount (按點讚數)
           example: createdAt
-          examples: &ref_78
+          examples: &ref_80
             - createdAt
             - updatedAt
             - likeCount
@@ -6632,7 +6632,7 @@ components:
           default: desc
           description: 排序方向：asc (升序)、desc (降序)
           example: desc
-          examples: &ref_79
+          examples: &ref_81
             - asc
             - desc
       description: 想法列表查詢參數
@@ -7421,7 +7421,7 @@ components:
           pattern: ^[a-zA-Z0-9._-]+$
           description: 圖片檔案名稱
           example: image_123.jpg
-          examples: &ref_80
+          examples: &ref_82
             - image_123.jpg
             - user-avatar.png
             - banner.webp
@@ -11913,7 +11913,7 @@ components:
         - data
         - timestamp
       description: Standard success response format
-      examples: &ref_155
+      examples: &ref_157
         - success: true
           data:
             id: 123
@@ -27500,7 +27500,7 @@ paths:
                           - totalEstimate
                           - parentTotalEstimate
                         description: Cursor-based pagination information
-                        examples: &ref_135
+                        examples: &ref_137
                           - cursors:
                               start: eyJpZCI6ODUzLCJ0aW1lc3RhbXAiOiIyMDI1LTA2LTIxVDE3OjM3OjE3LjcwMFoifQ==
                               end: eyJpZCI6ODQ5LCJ0aW1lc3RhbXAiOiIyMDI1LTA2LTIxVDE3OjM3OjE3LjY5N1oifQ==
@@ -27586,7 +27586,7 @@ paths:
                             description: Single facet value with count
                             examples: *ref_63
                         description: Faceted search aggregations for filtering
-                        examples: &ref_136
+                        examples: &ref_138
                           - majorCategory:
                               - value: education_learning
                                 count: 45
@@ -32511,6 +32511,622 @@ paths:
                 nullable: true
         '429':
           description: 請求過於頻繁
+  /api/v1/feature-flags:
+    get:
+      tags:
+        - Feature flags
+      summary: 讀取目前身分與組織可用功能，不公開發布名單
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[1-9]\d*$
+            description: 目前切換到的組織ID；省略時不適用Alpha
+            example: '9'
+          required: false
+          description: 目前切換到的組織ID；省略時不適用Alpha
+          name: organizationId
+          in: query
+      responses:
+        '200':
+          description: 所有已註冊功能的生效布林值
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum:
+                  - private, no-store
+            Vary:
+              schema:
+                type: string
+                example: Cookie, Authorization
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                    description: Indicates successful API response
+                  data:
+                    type: object
+                    additionalProperties:
+                      type: boolean
+                    description: The main response data
+                  timestamp:
+                    type: string
+                    format: date-time
+                    description: ISO 8601 timestamp of the response
+                  meta:
+                    type: object
+                    properties:
+                      searchQuery:
+                        type: string
+                        description: Search query used for filtering results
+                      searchTime:
+                        type: number
+                        minimum: 0
+                        description: Time taken to execute the search query in milliseconds
+                      filters:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Applied filters for the request
+                      categoryCounts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          minimum: 0
+                        description: Count of items per category
+                      aggregateData:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Aggregated statistical data
+                      requestId:
+                        type: string
+                        description: Unique identifier for request tracking
+                      cacheHit:
+                        type: boolean
+                        description: Whether the response was served from cache
+                      processingTime:
+                        type: number
+                        minimum: 0
+                        description: Total processing time in milliseconds
+                    additionalProperties:
+                      nullable: true
+                    description: Optional metadata about the response
+                    examples: *ref_17
+                required:
+                  - success
+                  - data
+                  - timestamp
+                description: Standard success response format
+                examples:
+                  - success: true
+                    data:
+                      id: 123
+                      _id: 550e8400-e29b-41d4-a716-446655440000
+                      name: JavaScript 基礎教程
+                      description: 從零開始學習 JavaScript 程式設計
+                      status: published
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                  - success: true
+                    data:
+                      userId: 456
+                      username: john_doe
+                      email: john@example.com
+                      role: student
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                    meta:
+                      cacheHit: true
+                      processingTime: 23.1
+        '400':
+          description: 目前組織ID無效
+  /api/v1/admin/feature-flags:
+    get:
+      tags:
+        - Admin Feature flags
+      summary: 讀取功能發布管理列表
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 功能列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                    description: Indicates successful API response
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                          pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+                          description: 功能識別碼，英文字母開頭，最多64個英數字、底線或連字號
+                          example: homeTimeline
+                        name:
+                          type: string
+                          minLength: 1
+                          maxLength: 100
+                          description: 功能顯示名稱
+                          example: 首頁學習足跡
+                        description:
+                          type: string
+                          maxLength: 500
+                          description: 用途與接入說明
+                          example: 控制首頁時間軸
+                        stage:
+                          type: string
+                          enum:
+                            - 'off'
+                            - alpha
+                            - beta
+                            - ga
+                          description: off關閉；alpha依目前組織；beta全域試用；ga正式開放
+                        organizationIds:
+                          type: array
+                          items:
+                            type: integer
+                            minimum: 0
+                            exclusiveMinimum: true
+                            maximum: 2147483647
+                        updatedAt:
+                          type: string
+                          format: date-time
+                          description: 最後更新時間
+                      required:
+                        - key
+                        - name
+                        - description
+                        - stage
+                        - organizationIds
+                        - updatedAt
+                    description: The main response data
+                  timestamp:
+                    type: string
+                    format: date-time
+                    description: ISO 8601 timestamp of the response
+                  meta:
+                    type: object
+                    properties:
+                      searchQuery:
+                        type: string
+                        description: Search query used for filtering results
+                      searchTime:
+                        type: number
+                        minimum: 0
+                        description: Time taken to execute the search query in milliseconds
+                      filters:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Applied filters for the request
+                      categoryCounts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          minimum: 0
+                        description: Count of items per category
+                      aggregateData:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Aggregated statistical data
+                      requestId:
+                        type: string
+                        description: Unique identifier for request tracking
+                      cacheHit:
+                        type: boolean
+                        description: Whether the response was served from cache
+                      processingTime:
+                        type: number
+                        minimum: 0
+                        description: Total processing time in milliseconds
+                    additionalProperties:
+                      nullable: true
+                    description: Optional metadata about the response
+                    examples: *ref_17
+                required:
+                  - success
+                  - data
+                  - timestamp
+                description: Standard success response format
+                examples:
+                  - success: true
+                    data:
+                      id: 123
+                      _id: 550e8400-e29b-41d4-a716-446655440000
+                      name: JavaScript 基礎教程
+                      description: 從零開始學習 JavaScript 程式設計
+                      status: published
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                  - success: true
+                    data:
+                      userId: 456
+                      username: john_doe
+                      email: john@example.com
+                      role: student
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                    meta:
+                      cacheHit: true
+                      processingTime: 23.1
+        '401': &ref_68
+          $ref: '#/components/responses/UnauthorizedError'
+        '403': &ref_69
+          $ref: '#/components/responses/ForbiddenError'
+    post:
+      tags:
+        - Admin Feature flags
+      summary: 註冊預設關閉的功能
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                  pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+                  description: 功能識別碼，英文字母開頭，最多64個英數字、底線或連字號
+                  example: homeTimeline
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  description: 功能顯示名稱
+                  example: 首頁學習足跡
+                description:
+                  type: string
+                  maxLength: 500
+                  description: 用途與接入說明
+                  example: 控制首頁時間軸
+              required:
+                - key
+                - name
+                - description
+              additionalProperties: false
+      responses:
+        '201':
+          description: 已註冊
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                    description: Indicates successful API response
+                  data:
+                    type: object
+                    properties:
+                      key:
+                        type: string
+                        pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+                        description: 功能識別碼，英文字母開頭，最多64個英數字、底線或連字號
+                        example: homeTimeline
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 100
+                        description: 功能顯示名稱
+                        example: 首頁學習足跡
+                      description:
+                        type: string
+                        maxLength: 500
+                        description: 用途與接入說明
+                        example: 控制首頁時間軸
+                      stage:
+                        type: string
+                        enum:
+                          - 'off'
+                          - alpha
+                          - beta
+                          - ga
+                        description: off關閉；alpha依目前組織；beta全域試用；ga正式開放
+                      organizationIds:
+                        type: array
+                        items:
+                          type: integer
+                          minimum: 0
+                          exclusiveMinimum: true
+                          maximum: 2147483647
+                      updatedAt:
+                        type: string
+                        format: date-time
+                        description: 最後更新時間
+                    required:
+                      - key
+                      - name
+                      - description
+                      - stage
+                      - organizationIds
+                      - updatedAt
+                    description: The main response data
+                  timestamp:
+                    type: string
+                    format: date-time
+                    description: ISO 8601 timestamp of the response
+                  meta:
+                    type: object
+                    properties:
+                      searchQuery:
+                        type: string
+                        description: Search query used for filtering results
+                      searchTime:
+                        type: number
+                        minimum: 0
+                        description: Time taken to execute the search query in milliseconds
+                      filters:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Applied filters for the request
+                      categoryCounts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          minimum: 0
+                        description: Count of items per category
+                      aggregateData:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Aggregated statistical data
+                      requestId:
+                        type: string
+                        description: Unique identifier for request tracking
+                      cacheHit:
+                        type: boolean
+                        description: Whether the response was served from cache
+                      processingTime:
+                        type: number
+                        minimum: 0
+                        description: Total processing time in milliseconds
+                    additionalProperties:
+                      nullable: true
+                    description: Optional metadata about the response
+                    examples: *ref_17
+                required:
+                  - success
+                  - data
+                  - timestamp
+                description: Standard success response format
+                examples:
+                  - success: true
+                    data:
+                      id: 123
+                      _id: 550e8400-e29b-41d4-a716-446655440000
+                      name: JavaScript 基礎教程
+                      description: 從零開始學習 JavaScript 程式設計
+                      status: published
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                  - success: true
+                    data:
+                      userId: 456
+                      username: john_doe
+                      email: john@example.com
+                      role: student
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                    meta:
+                      cacheHit: true
+                      processingTime: 23.1
+        '400':
+          description: 功能格式無效
+        '401': *ref_68
+        '403': *ref_69
+        '409':
+          description: 功能key已存在
+  /api/v1/admin/feature-flags/{key}:
+    patch:
+      tags:
+        - Admin Feature flags
+      summary: 更新完整功能設定與Alpha名單並稽核
+      security:
+        - bearerAuth: []
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+            description: 功能識別碼，英文字母開頭，最多64個英數字、底線或連字號
+            example: homeTimeline
+          required: true
+          description: 功能識別碼，英文字母開頭，最多64個英數字、底線或連字號
+          name: key
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  description: 功能顯示名稱
+                  example: 首頁學習足跡
+                description:
+                  type: string
+                  maxLength: 500
+                  description: 用途與接入說明
+                  example: 控制首頁時間軸
+                stage:
+                  type: string
+                  enum:
+                    - 'off'
+                    - alpha
+                    - beta
+                    - ga
+                  description: off關閉；alpha依目前組織；beta全域試用；ga正式開放
+                organizationIds:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 0
+                    exclusiveMinimum: true
+                    maximum: 2147483647
+                  maxItems: 1000
+                  description: Alpha組織名單；其他階段保留但不影響全域判定
+                  example:
+                    - 9
+              required:
+                - name
+                - description
+                - stage
+                - organizationIds
+              additionalProperties: false
+      responses:
+        '200':
+          description: 已更新
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                    description: Indicates successful API response
+                  data:
+                    type: object
+                    properties:
+                      key:
+                        type: string
+                        pattern: ^[A-Za-z][A-Za-z0-9_-]{0,63}$
+                        description: 功能識別碼，英文字母開頭，最多64個英數字、底線或連字號
+                        example: homeTimeline
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 100
+                        description: 功能顯示名稱
+                        example: 首頁學習足跡
+                      description:
+                        type: string
+                        maxLength: 500
+                        description: 用途與接入說明
+                        example: 控制首頁時間軸
+                      stage:
+                        type: string
+                        enum:
+                          - 'off'
+                          - alpha
+                          - beta
+                          - ga
+                        description: off關閉；alpha依目前組織；beta全域試用；ga正式開放
+                      organizationIds:
+                        type: array
+                        items:
+                          type: integer
+                          minimum: 0
+                          exclusiveMinimum: true
+                          maximum: 2147483647
+                      updatedAt:
+                        type: string
+                        format: date-time
+                        description: 最後更新時間
+                    required:
+                      - key
+                      - name
+                      - description
+                      - stage
+                      - organizationIds
+                      - updatedAt
+                    description: The main response data
+                  timestamp:
+                    type: string
+                    format: date-time
+                    description: ISO 8601 timestamp of the response
+                  meta:
+                    type: object
+                    properties:
+                      searchQuery:
+                        type: string
+                        description: Search query used for filtering results
+                      searchTime:
+                        type: number
+                        minimum: 0
+                        description: Time taken to execute the search query in milliseconds
+                      filters:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Applied filters for the request
+                      categoryCounts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          minimum: 0
+                        description: Count of items per category
+                      aggregateData:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Aggregated statistical data
+                      requestId:
+                        type: string
+                        description: Unique identifier for request tracking
+                      cacheHit:
+                        type: boolean
+                        description: Whether the response was served from cache
+                      processingTime:
+                        type: number
+                        minimum: 0
+                        description: Total processing time in milliseconds
+                    additionalProperties:
+                      nullable: true
+                    description: Optional metadata about the response
+                    examples: *ref_17
+                required:
+                  - success
+                  - data
+                  - timestamp
+                description: Standard success response format
+                examples:
+                  - success: true
+                    data:
+                      id: 123
+                      _id: 550e8400-e29b-41d4-a716-446655440000
+                      name: JavaScript 基礎教程
+                      description: 從零開始學習 JavaScript 程式設計
+                      status: published
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                  - success: true
+                    data:
+                      userId: 456
+                      username: john_doe
+                      email: john@example.com
+                      role: student
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                    meta:
+                      cacheHit: true
+                      processingTime: 23.1
+        '400':
+          description: 設定或組織無效
+        '401': *ref_68
+        '403': *ref_69
+        '404':
+          description: 功能未註冊
   /api/v1/feedback/mine:
     get:
       tags:
@@ -32610,13 +33226,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FutureLetterApiResponse'
-        '400': &ref_68
+        '400': &ref_70
           $ref: '#/components/responses/BadRequestError'
-        '401': &ref_69
+        '401': &ref_71
           $ref: '#/components/responses/UnauthorizedError'
-        '404': &ref_70
+        '404': &ref_72
           $ref: '#/components/responses/NotFoundError'
-        '500': &ref_71
+        '500': &ref_73
           $ref: '#/components/responses/InternalServerError'
     get:
       tags:
@@ -32665,10 +33281,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FutureLetterListApiResponse'
-        '400': *ref_68
-        '401': *ref_69
-        '404': *ref_70
-        '500': *ref_71
+        '400': *ref_70
+        '401': *ref_71
+        '404': *ref_72
+        '500': *ref_73
   /api/v1/me/future-letters/{id}:
     get:
       tags:
@@ -32693,10 +33309,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FutureLetterApiResponse'
-        '400': *ref_68
-        '401': *ref_69
-        '404': *ref_70
-        '500': *ref_71
+        '400': *ref_70
+        '401': *ref_71
+        '404': *ref_72
+        '500': *ref_73
     patch:
       tags:
         - Future Letters
@@ -32725,10 +33341,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FutureLetterApiResponse'
-        '400': *ref_68
-        '401': *ref_69
-        '404': *ref_70
-        '500': *ref_71
+        '400': *ref_70
+        '401': *ref_71
+        '404': *ref_72
+        '500': *ref_73
     delete:
       tags:
         - Future Letters
@@ -32748,10 +33364,10 @@ paths:
       responses:
         '200':
           description: 信件已刪除
-        '400': *ref_68
-        '401': *ref_69
-        '404': *ref_70
-        '500': *ref_71
+        '400': *ref_70
+        '401': *ref_71
+        '404': *ref_72
+        '500': *ref_73
   /api/v1/me/future-letters/{id}/send:
     post:
       tags:
@@ -32781,10 +33397,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FutureLetterApiResponse'
-        '400': *ref_68
-        '401': *ref_69
-        '404': *ref_70
-        '500': *ref_71
+        '400': *ref_70
+        '401': *ref_71
+        '404': *ref_72
+        '500': *ref_73
   /api/v1/me/future-letters/{id}/open:
     post:
       tags:
@@ -32809,10 +33425,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/FutureLetterApiResponse'
-        '400': *ref_68
-        '401': *ref_69
-        '404': *ref_70
-        '500': *ref_71
+        '400': *ref_70
+        '401': *ref_71
+        '404': *ref_72
+        '500': *ref_73
   /api/v1/ideas:
     get:
       tags:
@@ -32826,7 +33442,7 @@ paths:
             default: 1
             description: 分頁頁碼，從 1 開始
             example: 1
-            examples: *ref_72
+            examples: *ref_74
           required: false
           description: 分頁頁碼，從 1 開始
           name: page
@@ -32838,7 +33454,7 @@ paths:
             default: 20
             description: 每頁顯示的想法數量（1-100）
             example: 20
-            examples: *ref_73
+            examples: *ref_75
           required: false
           description: 每頁顯示的想法數量（1-100）
           name: limit
@@ -32847,7 +33463,7 @@ paths:
             type: string
             description: 搜尋關鍵詞，用於內容搜尋
             example: React
-            examples: *ref_74
+            examples: *ref_76
           required: false
           description: 搜尋關鍵詞，用於內容搜尋
           name: query
@@ -32856,7 +33472,7 @@ paths:
             type: string
             description: 標籤篩選條件，多個標籤用逗號分隔
             example: 前端,React
-            examples: *ref_75
+            examples: *ref_77
           required: false
           description: 標籤篩選條件，多個標籤用逗號分隔
           name: tags
@@ -32865,7 +33481,7 @@ paths:
             type: string
             description: 篩選特定使用者的想法
             example: 123e4567-e89b-12d3-a456-426614174000
-            examples: *ref_76
+            examples: *ref_78
           required: false
           description: 篩選特定使用者的想法
           name: userId
@@ -32879,7 +33495,7 @@ paths:
               - all
             description: 想法狀態篩選：active (僅顯示活躍想法)、draft (僅顯示草稿想法)、archived (僅顯示歸檔想法)、all (顯示所有狀態)
             example: active
-            examples: *ref_77
+            examples: *ref_79
           required: false
           description: 想法狀態篩選：active (僅顯示活躍想法)、draft (僅顯示草稿想法)、archived (僅顯示歸檔想法)、all (顯示所有狀態)
           name: status
@@ -32893,7 +33509,7 @@ paths:
             default: createdAt
             description: 排序欄位：createdAt (按創建時間)、updatedAt (按更新時間)、likeCount (按點讚數)
             example: createdAt
-            examples: *ref_78
+            examples: *ref_80
           required: false
           description: 排序欄位：createdAt (按創建時間)、updatedAt (按更新時間)、likeCount (按點讚數)
           name: sort
@@ -32906,7 +33522,7 @@ paths:
             default: desc
             description: 排序方向：asc (升序)、desc (降序)
             example: desc
-            examples: *ref_79
+            examples: *ref_81
           required: false
           description: 排序方向：asc (升序)、desc (降序)
           name: order
@@ -33134,7 +33750,7 @@ paths:
             pattern: ^[a-zA-Z0-9._-]+$
             description: 圖片檔案名稱
             example: image_123.jpg
-            examples: *ref_80
+            examples: *ref_82
           required: true
           description: 圖片檔案名稱
           name: filename
@@ -33187,7 +33803,7 @@ paths:
             pattern: ^[a-zA-Z0-9._-]+$
             description: 圖片檔案名稱
             example: image_123.jpg
-            examples: *ref_80
+            examples: *ref_82
           required: true
           description: 圖片檔案名稱
           name: filename
@@ -33537,7 +34153,7 @@ paths:
             default: 1
             description: 分頁頁碼，從 1 開始
             example: 1
-            examples: *ref_72
+            examples: *ref_74
           required: false
           description: 分頁頁碼，從 1 開始
           name: page
@@ -33549,7 +34165,7 @@ paths:
             default: 20
             description: 每頁顯示的想法數量（1-100）
             example: 20
-            examples: *ref_73
+            examples: *ref_75
           required: false
           description: 每頁顯示的想法數量（1-100）
           name: limit
@@ -33558,7 +34174,7 @@ paths:
             type: string
             description: 搜尋關鍵詞，用於內容搜尋
             example: React
-            examples: *ref_74
+            examples: *ref_76
           required: false
           description: 搜尋關鍵詞，用於內容搜尋
           name: query
@@ -33567,7 +34183,7 @@ paths:
             type: string
             description: 標籤篩選條件，多個標籤用逗號分隔
             example: 前端,React
-            examples: *ref_75
+            examples: *ref_77
           required: false
           description: 標籤篩選條件，多個標籤用逗號分隔
           name: tags
@@ -33576,7 +34192,7 @@ paths:
             type: string
             description: 篩選特定使用者的想法
             example: 123e4567-e89b-12d3-a456-426614174000
-            examples: *ref_76
+            examples: *ref_78
           required: false
           description: 篩選特定使用者的想法
           name: userId
@@ -33590,7 +34206,7 @@ paths:
               - all
             description: 想法狀態篩選：active (僅顯示活躍想法)、draft (僅顯示草稿想法)、archived (僅顯示歸檔想法)、all (顯示所有狀態)
             example: active
-            examples: *ref_77
+            examples: *ref_79
           required: false
           description: 想法狀態篩選：active (僅顯示活躍想法)、draft (僅顯示草稿想法)、archived (僅顯示歸檔想法)、all (顯示所有狀態)
           name: status
@@ -33604,7 +34220,7 @@ paths:
             default: createdAt
             description: 排序欄位：createdAt (按創建時間)、updatedAt (按更新時間)、likeCount (按點讚數)
             example: createdAt
-            examples: *ref_78
+            examples: *ref_80
           required: false
           description: 排序欄位：createdAt (按創建時間)、updatedAt (按更新時間)、likeCount (按點讚數)
           name: sort
@@ -33617,7 +34233,7 @@ paths:
             default: desc
             description: 排序方向：asc (升序)、desc (降序)
             example: desc
-            examples: *ref_79
+            examples: *ref_81
           required: false
           description: 排序方向：asc (升序)、desc (降序)
           name: order
@@ -34512,7 +35128,7 @@ paths:
             maxLength: 50
             description: 按偏好設定分類篩選
             example: 學習偏好
-            examples: &ref_153
+            examples: &ref_155
               - 學習偏好
               - 通知設定
               - 隱私設定
@@ -34527,7 +35143,7 @@ paths:
             default: false
             description: 是否包含系統層級的偏好設定
             example: false
-            examples: &ref_154
+            examples: &ref_156
               - true
               - false
           required: false
@@ -35421,7 +36037,7 @@ paths:
             pattern: ^\d+$
             description: 導師指派記錄的唯一識別 ID
             example: '123'
-            examples: &ref_81
+            examples: &ref_83
               - '123'
               - '456'
               - '789'
@@ -35540,7 +36156,7 @@ paths:
             pattern: ^\d+$
             description: 導師指派記錄的唯一識別 ID
             example: '123'
-            examples: *ref_81
+            examples: *ref_83
           required: true
           description: 導師指派記錄的唯一識別 ID
           name: assignmentId
@@ -35878,7 +36494,7 @@ paths:
             pattern: ^\d+$
             description: 學習參與者的唯一識別 ID
             example: '1001'
-            examples: &ref_83
+            examples: &ref_85
               - '1001'
               - '2045'
               - '3078'
@@ -35951,7 +36567,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_82
+                examples: &ref_84
                   - success: true
                     data:
                       id: 123
@@ -36040,7 +36656,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_82
+                examples: *ref_84
     delete:
       tags:
         - Mentor
@@ -36054,7 +36670,7 @@ paths:
             pattern: ^\d+$
             description: 學習參與者的唯一識別 ID
             example: '1001'
-            examples: *ref_83
+            examples: *ref_85
           required: true
           description: 學習參與者的唯一識別 ID
           name: participantId
@@ -36163,7 +36779,7 @@ paths:
             minLength: 1
             description: 學習活動或馬拉松的唯一識別 ID
             example: marathon_2024_spring
-            examples: &ref_84
+            examples: &ref_86
               - marathon_2024_spring
               - bootcamp_react_2024
               - workshop_nodejs_basics
@@ -36276,7 +36892,7 @@ paths:
             minLength: 1
             description: 學習活動或馬拉松的唯一識別 ID
             example: marathon_2024_spring
-            examples: *ref_84
+            examples: *ref_86
           required: true
           description: 學習活動或馬拉松的唯一識別 ID
           name: eventId
@@ -36765,9 +37381,9 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': &ref_85
+        '401': &ref_87
           $ref: '#/components/responses/UnauthorizedError'
-        '403': &ref_86
+        '403': &ref_88
           $ref: '#/components/responses/ForbiddenError'
   /api/v1/lighthouse/admin/organizations:
     get:
@@ -36907,8 +37523,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     post:
       tags:
         - Lighthouse Organizations
@@ -37077,8 +37693,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/admin/organizations/{organizationId}:
     patch:
       tags:
@@ -37247,8 +37863,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     delete:
       tags:
         - Lighthouse Organizations
@@ -37315,8 +37931,8 @@ paths:
                 required:
                   - success
                   - error
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '404':
           $ref: '#/components/responses/NotFoundError'
   /api/v1/lighthouse/admin/organizations/{organizationId}/members:
@@ -37446,8 +38062,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     post:
       tags:
         - Lighthouse Organizations
@@ -37587,8 +38203,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/admin/organizations/{organizationId}/members/{userId}:
     delete:
       tags:
@@ -37616,8 +38232,8 @@ paths:
       responses:
         '204':
           description: 成員已移除
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs:
     get:
       tags:
@@ -37755,8 +38371,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     post:
       tags:
         - Lighthouse Programs
@@ -37905,8 +38521,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}:
     patch:
       tags:
@@ -38056,8 +38672,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     delete:
       tags:
         - Lighthouse Programs
@@ -38168,8 +38784,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/duplicate:
     post:
       tags:
@@ -38305,8 +38921,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts:
     get:
       tags:
@@ -38463,7 +39079,7 @@ paths:
                                     minItems: 1
                                     maxItems: 7
                                     description: ISO 星期：週一1至週日7
-                                    example: &ref_87
+                                    example: &ref_89
                                       - 2
                                       - 4
                                 required:
@@ -38651,8 +39267,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     post:
       tags:
         - Lighthouse Cohorts
@@ -38798,7 +39414,7 @@ paths:
                             minItems: 1
                             maxItems: 7
                             description: ISO 星期：週一1至週日7
-                            example: *ref_87
+                            example: *ref_89
                         required:
                           - startDate
                           - weeks
@@ -39011,7 +39627,7 @@ paths:
                                   minItems: 1
                                   maxItems: 7
                                   description: ISO 星期：週一1至週日7
-                                  example: *ref_87
+                                  example: *ref_89
                               required:
                                 - startDate
                                 - weeks
@@ -39197,8 +39813,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}:
@@ -39363,7 +39979,7 @@ paths:
                                   minItems: 1
                                   maxItems: 7
                                   description: ISO 星期：週一1至週日7
-                                  example: *ref_87
+                                  example: *ref_89
                               required:
                                 - startDate
                                 - weeks
@@ -39549,8 +40165,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     patch:
       tags:
         - Lighthouse Cohorts
@@ -39693,7 +40309,7 @@ paths:
                             minItems: 1
                             maxItems: 7
                             description: ISO 星期：週一1至週日7
-                            example: *ref_87
+                            example: *ref_89
                         required:
                           - startDate
                           - weeks
@@ -39888,7 +40504,7 @@ paths:
                                   minItems: 1
                                   maxItems: 7
                                   description: ISO 星期：週一1至週日7
-                                  example: *ref_87
+                                  example: *ref_89
                               required:
                                 - startDate
                                 - weeks
@@ -40078,8 +40694,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
     delete:
@@ -40108,8 +40724,8 @@ paths:
       responses:
         '204':
           description: 期已封存
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/invitations:
     post:
       tags:
@@ -40442,8 +41058,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/invitations/{enrollmentId}/resend:
     post:
       tags:
@@ -40565,8 +41181,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/members/{enrollmentId}:
     delete:
       tags:
@@ -40599,8 +41215,8 @@ paths:
       responses:
         '204':
           description: 成員已移除
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/members:
@@ -40730,8 +41346,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/enrollments:
     get:
       tags:
@@ -40892,8 +41508,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/join-token/rotate:
     post:
       tags:
@@ -41015,8 +41631,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/join-token:
     delete:
       tags:
@@ -41138,8 +41754,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/join-token/resume:
     post:
       tags:
@@ -41261,8 +41877,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/duplicate:
     post:
       tags:
@@ -41425,7 +42041,7 @@ paths:
                                   minItems: 1
                                   maxItems: 7
                                   description: ISO 星期：週一1至週日7
-                                  example: *ref_87
+                                  example: *ref_89
                               required:
                                 - startDate
                                 - weeks
@@ -41611,8 +42227,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/organizations/{organizationId}/cohorts:
@@ -41771,7 +42387,7 @@ paths:
                                     minItems: 1
                                     maxItems: 7
                                     description: ISO 星期：週一1至週日7
-                                    example: *ref_87
+                                    example: *ref_89
                                 required:
                                   - startDate
                                   - weeks
@@ -41966,8 +42582,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/organizations/{organizationId}/templates:
     get:
       tags:
@@ -42215,8 +42831,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     post:
       tags:
         - Lighthouse Templates
@@ -42541,8 +43157,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/organizations/{organizationId}/templates/{templateId}:
     patch:
       tags:
@@ -42872,8 +43488,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     delete:
       tags:
         - Lighthouse Templates
@@ -42898,8 +43514,8 @@ paths:
       responses:
         '204':
           description: 模板已刪除
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/organizations/{organizationId}/templates/{templateId}/cohorts/{cohortId}:
@@ -43041,8 +43657,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     delete:
       tags:
         - Lighthouse Templates
@@ -43171,8 +43787,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/organizations/{organizationId}/templates/{templateId}/duplicate:
     post:
       tags:
@@ -43416,8 +44032,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/organizations/{organizationId}/templates/{templateId}/archive:
     post:
       tags:
@@ -43661,8 +44277,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/organizations/{organizationId}/archive:
@@ -43844,8 +44460,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/organizations/{organizationId}/archive/{type}/{itemId}/restore:
     post:
       tags:
@@ -43983,8 +44599,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/organizations/{organizationId}/archive/{type}/{itemId}:
@@ -44023,8 +44639,8 @@ paths:
       responses:
         '204':
           description: 已刪除
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/organizations/{organizationId}/ai-credentials:
@@ -44176,8 +44792,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     put:
       tags:
         - Lighthouse Organizations
@@ -44349,8 +44965,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     delete:
       tags:
         - Lighthouse Organizations
@@ -44499,8 +45115,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/organizations/{organizationId}/ai-credentials/test:
     post:
       tags:
@@ -44658,8 +45274,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/activities:
@@ -45025,8 +45641,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '404':
           $ref: '#/components/responses/NotFoundError'
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/activities/{type}/{activityId}:
@@ -45241,8 +45857,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '404':
           $ref: '#/components/responses/NotFoundError'
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/dashboard:
@@ -45630,8 +46246,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/participants:
     get:
       tags:
@@ -45893,8 +46509,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/focus:
     get:
       tags:
@@ -46107,8 +46723,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/participants/{userId}/practices/{practiceId}/checkins:
     get:
       tags:
@@ -46341,8 +46957,8 @@ paths:
                       processingTime: 23.1
         '400':
           $ref: '#/components/responses/BadRequestError'
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '404':
           $ref: '#/components/responses/NotFoundError'
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/participants/{userId}/messages:
@@ -46565,8 +47181,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '404':
           $ref: '#/components/responses/NotFoundError'
     post:
@@ -46929,8 +47545,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':
@@ -47068,8 +47684,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/outcome:
     get:
       tags:
@@ -47544,8 +48160,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '404':
           $ref: '#/components/responses/NotFoundError'
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/outcome/summary:
@@ -47725,8 +48341,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
     put:
@@ -47904,8 +48520,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/outcome/report-exported:
     post:
       tags:
@@ -48036,8 +48652,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/outcome/export:
     post:
       tags:
@@ -48192,8 +48808,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/feed:
     get:
       tags:
@@ -48435,8 +49051,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '410':
           description: 本期內容已超過保留期限
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/checkins/{checkinId}/encouragement-draft:
@@ -48563,8 +49179,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '410':
           description: 本期內容已超過保留期限
   /api/v1/lighthouse/programs/{programId}/cohorts/{cohortId}/checkins/{checkinId}/encouragement:
@@ -48712,8 +49328,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '410':
           description: 本期內容已超過保留期限
   /api/v1/lighthouse/organizations/{organizationId}:
@@ -48861,8 +49477,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     patch:
       tags:
         - Lighthouse Organizations
@@ -49028,8 +49644,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/organizations/{organizationId}/members:
     get:
       tags:
@@ -49153,8 +49769,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     post:
       tags:
         - Lighthouse Organizations
@@ -49294,8 +49910,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/organizations/{organizationId}/members/{userId}:
@@ -49325,8 +49941,8 @@ paths:
       responses:
         '204':
           description: 成員已移除
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '404':
           $ref: '#/components/responses/NotFoundError'
         '409':
@@ -49432,8 +50048,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     patch:
       tags:
         - Lighthouse Organizations
@@ -49549,8 +50165,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/my-cohort-resource-bindings:
     get:
       tags:
@@ -49677,8 +50293,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/organizations/{organizationId}/templates/{templateId}/cohorts/{cohortId}/resources:
     get:
       tags:
@@ -49821,8 +50437,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     put:
       tags:
         - Lighthouse Templates
@@ -50008,8 +50624,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
         '409':
           $ref: '#/components/responses/ConflictError'
   /api/v1/lighthouse/organization-invitations/accept:
@@ -50131,8 +50747,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/admin/organizations/{organizationId}/invitations:
     get:
       tags:
@@ -50294,8 +50910,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
     post:
       tags:
         - Lighthouse Organizations
@@ -50467,8 +51083,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/admin/organizations/{organizationId}/invitations/{invitationId}/resend:
     post:
       tags:
@@ -50635,8 +51251,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/admin/organizations/{organizationId}/invitations/{invitationId}/revoke:
     post:
       tags:
@@ -50803,8 +51419,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/lighthouse/admin/organizations/{organizationId}/invitations/{invitationId}/requests/{requestId}/approve:
     post:
       tags:
@@ -50978,8 +51594,8 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '401': *ref_85
-        '403': *ref_86
+        '401': *ref_87
+        '403': *ref_88
   /api/v1/persona/questions:
     get:
       tags:
@@ -51647,7 +52263,7 @@ paths:
                   - pagination
                   - timestamp
                 description: Paginated response format for page-based pagination
-                examples: &ref_88
+                examples: &ref_90
                   - success: true
                     data:
                       - id: 1
@@ -51696,7 +52312,7 @@ paths:
                   maxLength: 100
                   description: 實踐活動標題
                   example: 每日閱讀 30 分鐘
-                  examples: &ref_90
+                  examples: &ref_92
                     - 每日閱讀 30 分鐘
                     - 學習 React Hooks
                     - 每天運動 20 分鐘
@@ -51705,7 +52321,7 @@ paths:
                   maxLength: 50
                   description: 具體的實踐行動描述（建立流程 Step 1，上限 50 字）
                   example: 閱讀技術書籍或文章
-                  examples: &ref_91
+                  examples: &ref_93
                     - 閱讀技術書籍或文章
                     - 完成線上課程一個章節
                     - 跑步或健身
@@ -51720,7 +52336,7 @@ paths:
                   pattern: ^\d{4}-\d{2}-\d{2}$
                   description: 實踐開始日期（不可超過 14 天後）
                   example: '2024-01-15'
-                  examples: &ref_92
+                  examples: &ref_94
                     - '2024-01-15'
                     - '2024-03-01'
                     - '2024-06-01'
@@ -51730,7 +52346,7 @@ paths:
                   maximum: 91
                   description: 實踐持續天數（1–90，預設選項 7/14/21/30，可自訂）
                   example: 14
-                  examples: &ref_93
+                  examples: &ref_95
                     - 7
                     - 14
                     - 21
@@ -51743,7 +52359,7 @@ paths:
                   maximum: 7
                   description: 每週最低打卡天數
                   example: 4
-                  examples: &ref_94
+                  examples: &ref_96
                     - 1
                     - 3
                     - 4
@@ -51754,7 +52370,7 @@ paths:
                   maximum: 7
                   description: 每週最高打卡天數
                   example: 7
-                  examples: &ref_95
+                  examples: &ref_97
                     - 5
                     - 6
                     - 7
@@ -51764,7 +52380,7 @@ paths:
                   maximum: 999
                   description: 每次實踐時長（分鐘，1–999；預設選項 15/30/45/60，可自訂）
                   example: 30
-                  examples: &ref_96
+                  examples: &ref_98
                     - 15
                     - 30
                     - 60
@@ -51781,19 +52397,19 @@ paths:
                       - commute
                     description: '實踐時段 (morning: 早上, afternoon: 下午, evening: 傍晚, night: 晚上, commute: 通勤時)'
                     example: morning
-                    examples: &ref_89
+                    examples: &ref_91
                       - morning
                       - afternoon
                       - evening
                       - night
                       - commute
                   maxItems: 4
-                  default: &ref_97 []
+                  default: &ref_99 []
                   description: 偏好實踐時段
-                  example: &ref_98
+                  example: &ref_100
                     - morning
                     - evening
-                  examples: &ref_99
+                  examples: &ref_101
                     - - morning
                     - - afternoon
                       - evening
@@ -51811,12 +52427,12 @@ paths:
                     minLength: 1
                     maxLength: 50
                   maxItems: 10
-                  default: &ref_100 []
+                  default: &ref_102 []
                   description: 相關標籤（最多 10 個）
-                  example: &ref_101
+                  example: &ref_103
                     - 閱讀
                     - 學習
-                  examples: &ref_102
+                  examples: &ref_104
                     - - 閱讀
                       - 學習
                     - - 運動
@@ -51830,7 +52446,7 @@ paths:
                     $ref: '#/components/schemas/PracticeResourceInput'
                   maxItems: 10
                   description: 相關學習資源（最多 10 個；可只有名稱不帶連結）
-                  example: &ref_103
+                  example: &ref_105
                     - name: React 官方文檔
                       url: https://react.dev/
                 isDraft:
@@ -52130,7 +52746,7 @@ paths:
                   - pagination
                   - timestamp
                 description: Paginated response format for page-based pagination
-                examples: *ref_88
+                examples: *ref_90
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '500':
@@ -52428,7 +53044,7 @@ paths:
                   - pagination
                   - timestamp
                 description: Paginated response format for page-based pagination
-                examples: *ref_88
+                examples: *ref_90
         '400':
           $ref: '#/components/responses/BadRequestError'
         '404':
@@ -52514,7 +53130,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_106
+                examples: &ref_108
                   - success: true
                     data:
                       id: 123
@@ -52602,7 +53218,7 @@ paths:
                       - commute
                     description: '實踐時段 (morning: 早上, afternoon: 下午, evening: 傍晚, night: 晚上, commute: 通勤時)'
                     example: morning
-                    examples: *ref_89
+                    examples: *ref_91
                   maxItems: 4
                 otherContext:
                   type: string
@@ -52629,7 +53245,7 @@ paths:
                     - archived
                   description: '實踐活動狀態 (draft: 草稿, not_started: 未開始, active: 進行中, completed: 已完成, archived: 已封存)'
                   example: not_started
-                  examples: &ref_107
+                  examples: &ref_109
                     - draft
                     - not_started
                     - active
@@ -52776,7 +53392,7 @@ paths:
                     required:
                       - success
                     description: The main response data
-                    examples: &ref_104
+                    examples: &ref_106
                       - success: true
                   timestamp:
                     type: string
@@ -52827,7 +53443,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_105
+                examples: &ref_107
                   - success: true
                     data:
                       id: 123
@@ -52879,13 +53495,13 @@ paths:
                         maxLength: 100
                         description: 實踐活動標題
                         example: 每日閱讀 30 分鐘
-                        examples: *ref_90
+                        examples: *ref_92
                       practiceAction:
                         type: string
                         maxLength: 50
                         description: 具體的實踐行動描述（建立流程 Step 1，上限 50 字）
                         example: 閱讀技術書籍或文章
-                        examples: *ref_91
+                        examples: *ref_93
                       templateId:
                         type: string
                         format: uuid
@@ -52897,35 +53513,35 @@ paths:
                         pattern: ^\d{4}-\d{2}-\d{2}$
                         description: 實踐開始日期（不可超過 14 天後）
                         example: '2024-01-15'
-                        examples: *ref_92
+                        examples: *ref_94
                       durationDays:
                         type: integer
                         minimum: 1
                         maximum: 91
                         description: 實踐持續天數（1–90，預設選項 7/14/21/30，可自訂）
                         example: 14
-                        examples: *ref_93
+                        examples: *ref_95
                       frequencyMinDays:
                         type: integer
                         minimum: 1
                         maximum: 7
                         description: 每週最低打卡天數
                         example: 4
-                        examples: *ref_94
+                        examples: *ref_96
                       frequencyMaxDays:
                         type: integer
                         minimum: 1
                         maximum: 7
                         description: 每週最高打卡天數
                         example: 7
-                        examples: *ref_95
+                        examples: *ref_97
                       sessionDurationMinutes:
                         type: integer
                         minimum: 1
                         maximum: 999
                         description: 每次實踐時長（分鐘，1–999；預設選項 15/30/45/60，可自訂）
                         example: 30
-                        examples: *ref_96
+                        examples: *ref_98
                       practiceTimePeriods:
                         type: array
                         items:
@@ -52938,12 +53554,12 @@ paths:
                             - commute
                           description: '實踐時段 (morning: 早上, afternoon: 下午, evening: 傍晚, night: 晚上, commute: 通勤時)'
                           example: morning
-                          examples: *ref_89
+                          examples: *ref_91
                         maxItems: 4
-                        default: *ref_97
+                        default: *ref_99
                         description: 偏好實踐時段
-                        example: *ref_98
-                        examples: *ref_99
+                        example: *ref_100
+                        examples: *ref_101
                       otherContext:
                         type: string
                         maxLength: 500
@@ -52956,17 +53572,17 @@ paths:
                           minLength: 1
                           maxLength: 50
                         maxItems: 10
-                        default: *ref_100
+                        default: *ref_102
                         description: 相關標籤（最多 10 個）
-                        example: *ref_101
-                        examples: *ref_102
+                        example: *ref_103
+                        examples: *ref_104
                       resources:
                         type: array
                         items:
                           $ref: '#/components/schemas/PracticeResourceInput'
                         maxItems: 10
                         description: 相關學習資源（最多 10 個；可只有名稱不帶連結）
-                        example: *ref_103
+                        example: *ref_105
                       isDraft:
                         type: boolean
                         default: false
@@ -53624,7 +54240,7 @@ paths:
                     required:
                       - success
                     description: The main response data
-                    examples: *ref_104
+                    examples: *ref_106
                   timestamp:
                     type: string
                     format: date-time
@@ -53674,7 +54290,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_105
+                examples: *ref_107
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -55014,7 +55630,7 @@ paths:
                     required:
                       - success
                     description: The main response data
-                    examples: *ref_104
+                    examples: *ref_106
                   timestamp:
                     type: string
                     format: date-time
@@ -55064,7 +55680,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_105
+                examples: *ref_107
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -55156,7 +55772,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_106
+                examples: *ref_108
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -55868,7 +56484,7 @@ paths:
                       - commute
                     description: '實踐時段 (morning: 早上, afternoon: 下午, evening: 傍晚, night: 晚上, commute: 通勤時)'
                     example: morning
-                    examples: *ref_89
+                    examples: *ref_91
                   maxItems: 4
                   description: 建議實踐時段
                   example:
@@ -56405,7 +57021,7 @@ paths:
                   - pagination
                   - timestamp
                 description: Paginated response format for page-based pagination
-                examples: *ref_88
+                examples: *ref_90
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -56438,7 +57054,7 @@ paths:
                     - archived
                   description: '實踐活動狀態 (draft: 草稿, not_started: 未開始, active: 進行中, completed: 已完成, archived: 已封存)'
                   example: not_started
-                  examples: *ref_107
+                  examples: *ref_109
               required:
                 - status
       responses:
@@ -56470,7 +57086,7 @@ paths:
                           - archived
                         description: '實踐活動狀態 (draft: 草稿, not_started: 未開始, active: 進行中, completed: 已完成, archived: 已封存)'
                         example: not_started
-                        examples: *ref_107
+                        examples: *ref_109
                       privacyStatus:
                         type: string
                         description: 隱私狀態
@@ -56573,7 +57189,7 @@ paths:
             pattern: ^\d+$
             description: 頁碼
             example: '1'
-            examples: &ref_108
+            examples: &ref_110
               - '1'
               - '2'
               - '10'
@@ -56586,7 +57202,7 @@ paths:
             pattern: ^\d+$
             description: 每頁項目數
             example: '10'
-            examples: &ref_109
+            examples: &ref_111
               - '10'
               - '20'
               - '50'
@@ -56612,7 +57228,7 @@ paths:
             type: string
             description: 是否只查詢公開專案
             example: 'true'
-            examples: &ref_110
+            examples: &ref_112
               - 'true'
               - 'false'
           required: false
@@ -56624,7 +57240,7 @@ paths:
             pattern: ^\d+$
             description: 指定用戶ID篩選
             example: '123'
-            examples: &ref_111
+            examples: &ref_113
               - '123'
               - '456'
               - '789'
@@ -56637,7 +57253,7 @@ paths:
             maxLength: 100
             description: 搜尋關鍵字
             example: React
-            examples: &ref_112
+            examples: &ref_114
               - React
               - 網站開發
               - 機器學習
@@ -56655,7 +57271,7 @@ paths:
               - endDate
             description: 排序欄位
             example: createdAt
-            examples: &ref_113
+            examples: &ref_115
               - createdAt
               - updatedAt
               - title
@@ -56672,7 +57288,7 @@ paths:
               - desc
             description: 排序順序
             example: desc
-            examples: &ref_114
+            examples: &ref_116
               - asc
               - desc
           required: false
@@ -56781,7 +57397,7 @@ paths:
                   - pagination
                   - timestamp
                 description: Paginated response format for page-based pagination
-                examples: &ref_115
+                examples: &ref_117
                   - success: true
                     data:
                       - id: 1
@@ -56889,7 +57505,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_116
+                examples: &ref_118
                   - success: true
                     data:
                       id: 123
@@ -56928,7 +57544,7 @@ paths:
             pattern: ^\d+$
             description: 頁碼
             example: '1'
-            examples: *ref_108
+            examples: *ref_110
           required: false
           description: 頁碼
           name: page
@@ -56938,7 +57554,7 @@ paths:
             pattern: ^\d+$
             description: 每頁項目數
             example: '10'
-            examples: *ref_109
+            examples: *ref_111
           required: false
           description: 每頁項目數
           name: limit
@@ -56961,7 +57577,7 @@ paths:
             type: string
             description: 是否只查詢公開專案
             example: 'true'
-            examples: *ref_110
+            examples: *ref_112
           required: false
           description: 是否只查詢公開專案
           name: isPublic
@@ -56971,7 +57587,7 @@ paths:
             pattern: ^\d+$
             description: 指定用戶ID篩選
             example: '123'
-            examples: *ref_111
+            examples: *ref_113
           required: false
           description: 指定用戶ID篩選
           name: userId
@@ -56981,7 +57597,7 @@ paths:
             maxLength: 100
             description: 搜尋關鍵字
             example: React
-            examples: *ref_112
+            examples: *ref_114
           required: false
           description: 搜尋關鍵字
           name: search
@@ -56996,7 +57612,7 @@ paths:
               - endDate
             description: 排序欄位
             example: createdAt
-            examples: *ref_113
+            examples: *ref_115
           required: false
           description: 排序欄位
           name: sortBy
@@ -57008,7 +57624,7 @@ paths:
               - desc
             description: 排序順序
             example: desc
-            examples: *ref_114
+            examples: *ref_116
           required: false
           description: 排序順序
           name: sortOrder
@@ -57115,7 +57731,7 @@ paths:
                   - pagination
                   - timestamp
                 description: Paginated response format for page-based pagination
-                examples: *ref_115
+                examples: *ref_117
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -57134,7 +57750,7 @@ paths:
             pattern: ^\d+$
             description: 頁碼
             example: '1'
-            examples: *ref_108
+            examples: *ref_110
           required: false
           description: 頁碼
           name: page
@@ -57144,7 +57760,7 @@ paths:
             pattern: ^\d+$
             description: 每頁項目數
             example: '10'
-            examples: *ref_109
+            examples: *ref_111
           required: false
           description: 每頁項目數
           name: limit
@@ -57167,7 +57783,7 @@ paths:
             type: string
             description: 是否只查詢公開專案
             example: 'true'
-            examples: *ref_110
+            examples: *ref_112
           required: false
           description: 是否只查詢公開專案
           name: isPublic
@@ -57177,7 +57793,7 @@ paths:
             pattern: ^\d+$
             description: 指定用戶ID篩選
             example: '123'
-            examples: *ref_111
+            examples: *ref_113
           required: false
           description: 指定用戶ID篩選
           name: userId
@@ -57187,7 +57803,7 @@ paths:
             maxLength: 100
             description: 搜尋關鍵字
             example: React
-            examples: *ref_112
+            examples: *ref_114
           required: false
           description: 搜尋關鍵字
           name: search
@@ -57202,7 +57818,7 @@ paths:
               - endDate
             description: 排序欄位
             example: createdAt
-            examples: *ref_113
+            examples: *ref_115
           required: false
           description: 排序欄位
           name: sortBy
@@ -57214,7 +57830,7 @@ paths:
               - desc
             description: 排序順序
             example: desc
-            examples: *ref_114
+            examples: *ref_116
           required: false
           description: 排序順序
           name: sortOrder
@@ -57321,7 +57937,7 @@ paths:
                   - pagination
                   - timestamp
                 description: Paginated response format for page-based pagination
-                examples: *ref_115
+                examples: *ref_117
         '400':
           $ref: '#/components/responses/BadRequestError'
         '500':
@@ -57513,7 +58129,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_116
+                examples: *ref_118
         '404':
           $ref: '#/components/responses/NotFoundError'
         '500':
@@ -57606,7 +58222,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_116
+                examples: *ref_118
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -57822,7 +58438,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_116
+                examples: *ref_118
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -57844,7 +58460,7 @@ paths:
             type: string
             minLength: 1
             description: 查詢便利貼所屬的專案唯一識別ID
-            examples: &ref_117
+            examples: &ref_119
               - project_123
               - my-study-notes
               - learning-journey-2024
@@ -58034,7 +58650,7 @@ paths:
             type: string
             minLength: 1
             description: 查詢便利貼所屬的專案唯一識別ID
-            examples: *ref_117
+            examples: *ref_119
           required: true
           description: 查詢便利貼所屬的專案唯一識別ID
           name: projectId
@@ -58165,7 +58781,7 @@ paths:
             type: string
             pattern: ^\d+$
             description: 里程碑唯一識別碼
-            examples: &ref_118
+            examples: &ref_120
               - '1'
               - '2'
               - '123'
@@ -58352,7 +58968,7 @@ paths:
             type: string
             pattern: ^\d+$
             description: 里程碑唯一識別碼
-            examples: *ref_118
+            examples: *ref_120
           required: true
           description: 里程碑唯一識別碼
           name: milestoneId
@@ -58440,7 +59056,7 @@ paths:
             type: string
             minLength: 1
             description: 查詢便利貼所屬的專案唯一識別ID
-            examples: *ref_117
+            examples: *ref_119
           required: true
           description: 查詢便利貼所屬的專案唯一識別ID
           name: projectId
@@ -58520,10 +59136,10 @@ paths:
                     - public
                   default: private
                   description: 便利貼的可見性設定
-                  examples: &ref_121
+                  examples: &ref_123
                     - private
                     - public
-                  enumDescriptions: &ref_122
+                  enumDescriptions: &ref_124
                     private: 私人可見，僅作者可查看
                     public: 公開可見，所有人可查看
               required:
@@ -58659,7 +59275,7 @@ paths:
             type: string
             minLength: 1
             description: 查詢便利貼所屬的專案唯一識別ID
-            examples: *ref_117
+            examples: *ref_119
           required: true
           description: 查詢便利貼所屬的專案唯一識別ID
           name: projectId
@@ -58782,7 +59398,7 @@ paths:
             type: string
             minLength: 1
             description: 便利貼所屬的專案唯一識別ID
-            examples: &ref_119
+            examples: &ref_121
               - project_123
               - my-study-notes
               - learning-journey-2024
@@ -58794,7 +59410,7 @@ paths:
             type: string
             pattern: ^\d+$
             description: 便利貼的唯一識別ID
-            examples: &ref_120
+            examples: &ref_122
               - '123'
               - '456'
               - '789'
@@ -58919,7 +59535,7 @@ paths:
             type: string
             minLength: 1
             description: 便利貼所屬的專案唯一識別ID
-            examples: *ref_119
+            examples: *ref_121
           required: true
           description: 便利貼所屬的專案唯一識別ID
           name: projectId
@@ -58928,7 +59544,7 @@ paths:
             type: string
             pattern: ^\d+$
             description: 便利貼的唯一識別ID
-            examples: *ref_120
+            examples: *ref_122
           required: true
           description: 便利貼的唯一識別ID
           name: noteId
@@ -59002,8 +59618,8 @@ paths:
                     - private
                     - public
                   description: 便利貼的可見性設定
-                  examples: *ref_121
-                  enumDescriptions: *ref_122
+                  examples: *ref_123
+                  enumDescriptions: *ref_124
               description: 更新現有便利貼筆記的請求資料
               examples:
                 - title: React 學習筆記 - 更新
@@ -59132,7 +59748,7 @@ paths:
             type: string
             minLength: 1
             description: 便利貼所屬的專案唯一識別ID
-            examples: *ref_119
+            examples: *ref_121
           required: true
           description: 便利貼所屬的專案唯一識別ID
           name: projectId
@@ -59141,7 +59757,7 @@ paths:
             type: string
             pattern: ^\d+$
             description: 便利貼的唯一識別ID
-            examples: *ref_120
+            examples: *ref_122
           required: true
           description: 便利貼的唯一識別ID
           name: noteId
@@ -59482,7 +60098,7 @@ paths:
             type: string
             minLength: 1
             description: 查詢便利貼所屬的專案唯一識別ID
-            examples: *ref_117
+            examples: *ref_119
           required: true
           description: 查詢便利貼所屬的專案唯一識別ID
           name: projectId
@@ -59558,7 +60174,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_123
+                examples: &ref_125
                   - success: true
                     data:
                       id: 123
@@ -59595,7 +60211,7 @@ paths:
             type: string
             minLength: 1
             description: 查詢便利貼所屬的專案唯一識別ID
-            examples: *ref_117
+            examples: *ref_119
           required: true
           description: 查詢便利貼所屬的專案唯一識別ID
           name: projectId
@@ -59667,7 +60283,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_126
+                examples: &ref_128
                   - success: true
                     data:
                       id: 123
@@ -59702,7 +60318,7 @@ paths:
             minLength: 1
             description: 成果所屬的專案唯一識別ID
             example: project_123
-            examples: &ref_124
+            examples: &ref_126
               - project_123
               - my-learning-journey
               - bootcamp-2024
@@ -59715,7 +60331,7 @@ paths:
             pattern: ^\d+$
             description: 成果的唯一識別ID
             example: '123'
-            examples: &ref_125
+            examples: &ref_127
               - '123'
               - '456'
               - '789'
@@ -59789,7 +60405,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_123
+                examples: *ref_125
         '404':
           $ref: '#/components/responses/NotFoundError'
         '500':
@@ -59807,7 +60423,7 @@ paths:
             minLength: 1
             description: 成果所屬的專案唯一識別ID
             example: project_123
-            examples: *ref_124
+            examples: *ref_126
           required: true
           description: 成果所屬的專案唯一識別ID
           name: projectId
@@ -59817,7 +60433,7 @@ paths:
             pattern: ^\d+$
             description: 成果的唯一識別ID
             example: '123'
-            examples: *ref_125
+            examples: *ref_127
           required: true
           description: 成果的唯一識別ID
           name: outcomeId
@@ -59893,7 +60509,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_123
+                examples: *ref_125
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -59915,7 +60531,7 @@ paths:
             minLength: 1
             description: 成果所屬的專案唯一識別ID
             example: project_123
-            examples: *ref_124
+            examples: *ref_126
           required: true
           description: 成果所屬的專案唯一識別ID
           name: projectId
@@ -59925,7 +60541,7 @@ paths:
             pattern: ^\d+$
             description: 成果的唯一識別ID
             example: '123'
-            examples: *ref_125
+            examples: *ref_127
           required: true
           description: 成果的唯一識別ID
           name: outcomeId
@@ -60095,7 +60711,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_126
+                examples: *ref_128
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '500':
@@ -60113,7 +60729,7 @@ paths:
             type: string
             minLength: 1
             description: 查詢便利貼所屬的專案唯一識別ID
-            examples: *ref_117
+            examples: *ref_119
           required: true
           description: 查詢便利貼所屬的專案唯一識別ID
           name: projectId
@@ -60129,7 +60745,7 @@ paths:
                   minimum: 1
                   maximum: 52
                   description: 覆盤週數
-                  examples: &ref_127
+                  examples: &ref_129
                     - 1
                     - 12
                     - 24
@@ -60153,13 +60769,13 @@ paths:
                     - tired
                     - frustrated
                   description: 心情評估等級
-                  examples: &ref_128
+                  examples: &ref_130
                     - happy
                     - calm
                     - anxious
                     - tired
                     - frustrated
-                  enumDescriptions: &ref_129
+                  enumDescriptions: &ref_131
                     happy: 開心
                     calm: 平靜
                     anxious: 焦慮
@@ -60170,7 +60786,7 @@ paths:
                   minimum: 1
                   maximum: 10
                   description: 壓力等級評估
-                  examples: &ref_130
+                  examples: &ref_132
                     - 1
                     - 3
                     - 5
@@ -60189,7 +60805,7 @@ paths:
                   minimum: 1
                   maximum: 10
                   description: 學習效果評估等級
-                  examples: &ref_133
+                  examples: &ref_135
                     - 1
                     - 4
                     - 6
@@ -60348,7 +60964,7 @@ paths:
             type: string
             minLength: 1
             description: 查詢便利貼所屬的專案唯一識別ID
-            examples: *ref_117
+            examples: *ref_119
           required: true
           description: 查詢便利貼所屬的專案唯一識別ID
           name: projectId
@@ -60358,7 +60974,7 @@ paths:
             minimum: 1
             maximum: 52
             description: 覆盤週數
-            examples: *ref_127
+            examples: *ref_129
           required: false
           description: 覆盤週數
           name: week
@@ -60372,8 +60988,8 @@ paths:
               - tired
               - frustrated
             description: 心情評估等級
-            examples: *ref_128
-            enumDescriptions: *ref_129
+            examples: *ref_130
+            enumDescriptions: *ref_131
           required: false
           description: 心情評估等級
           name: mood
@@ -60383,7 +60999,7 @@ paths:
             minimum: 1
             maximum: 10
             description: 壓力等級評估
-            examples: *ref_130
+            examples: *ref_132
           required: false
           description: 壓力等級評估
           name: stressLevel
@@ -60521,7 +61137,7 @@ paths:
             type: string
             minLength: 1
             description: 專案識別碼
-            examples: &ref_131
+            examples: &ref_133
               - 123e4567-e89b-12d3-a456-426614174000
               - proj_abc123
               - project-001
@@ -60532,7 +61148,7 @@ paths:
         - schema:
             type: string
             description: 覆盤識別碼
-            examples: &ref_132
+            examples: &ref_134
               - '1'
               - '123'
               - '456'
@@ -60646,7 +61262,7 @@ paths:
             type: string
             minLength: 1
             description: 專案識別碼
-            examples: *ref_131
+            examples: *ref_133
           required: true
           description: 專案識別碼
           name: projectId
@@ -60654,7 +61270,7 @@ paths:
         - schema:
             type: string
             description: 覆盤識別碼
-            examples: *ref_132
+            examples: *ref_134
           required: true
           description: 覆盤識別碼
           name: reviewId
@@ -60682,14 +61298,14 @@ paths:
                     - tired
                     - frustrated
                   description: 心情評估等級
-                  examples: *ref_128
-                  enumDescriptions: *ref_129
+                  examples: *ref_130
+                  enumDescriptions: *ref_131
                 stressLevel:
                   type: integer
                   minimum: 1
                   maximum: 10
                   description: 壓力等級評估
-                  examples: *ref_130
+                  examples: *ref_132
                 moodDescription:
                   type: string
                   maxLength: 1000
@@ -60702,7 +61318,7 @@ paths:
                   minimum: 1
                   maximum: 10
                   description: 學習效果評估等級
-                  examples: *ref_133
+                  examples: *ref_135
                 learningFeedback:
                   type: string
                   maxLength: 2000
@@ -60834,7 +61450,7 @@ paths:
             type: string
             minLength: 1
             description: 專案識別碼
-            examples: *ref_131
+            examples: *ref_133
           required: true
           description: 專案識別碼
           name: projectId
@@ -60842,7 +61458,7 @@ paths:
         - schema:
             type: string
             description: 覆盤識別碼
-            examples: *ref_132
+            examples: *ref_134
           required: true
           description: 覆盤識別碼
           name: reviewId
@@ -61089,7 +61705,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_134
+                examples: &ref_136
                   - success: true
                     data:
                       id: 123
@@ -61192,7 +61808,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_134
+                examples: *ref_136
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -61293,7 +61909,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_134
+                examples: *ref_136
         '400':
           $ref: '#/components/responses/BadRequestError'
         '500':
@@ -61675,7 +62291,7 @@ paths:
                       - totalEstimate
                       - parentTotalEstimate
                     description: Cursor-based pagination information
-                    examples: *ref_135
+                    examples: *ref_137
                   facets:
                     type: object
                     properties:
@@ -61733,7 +62349,7 @@ paths:
                         description: Single facet value with count
                         examples: *ref_63
                     description: Faceted search aggregations for filtering
-                    examples: *ref_136
+                    examples: *ref_138
                   timestamp:
                     type: string
                     format: date-time
@@ -62152,7 +62768,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_137
+                examples: &ref_139
                   - success: true
                     data:
                       id: 123
@@ -62404,7 +63020,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_137
+                examples: *ref_139
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -62520,7 +63136,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_138
+                examples: &ref_140
                   - success: true
                     data:
                       id: 123
@@ -62649,7 +63265,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_138
+                examples: *ref_140
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '404':
@@ -62813,7 +63429,7 @@ paths:
                       - totalEstimate
                       - parentTotalEstimate
                     description: Cursor-based pagination information
-                    examples: *ref_135
+                    examples: *ref_137
                   facets:
                     type: object
                     properties:
@@ -62871,7 +63487,7 @@ paths:
                         description: Single facet value with count
                         examples: *ref_63
                     description: Faceted search aggregations for filtering
-                    examples: *ref_136
+                    examples: *ref_138
                   timestamp:
                     type: string
                     format: date-time
@@ -63349,7 +63965,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_139
+                examples: &ref_141
                   - success: true
                     data:
                       id: 123
@@ -63627,7 +64243,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_139
+                examples: *ref_141
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -64021,7 +64637,7 @@ paths:
                       - totalEstimate
                       - parentTotalEstimate
                     description: Cursor-based pagination information
-                    examples: *ref_135
+                    examples: *ref_137
                   facets:
                     type: object
                     properties:
@@ -64079,7 +64695,7 @@ paths:
                         description: Single facet value with count
                         examples: *ref_63
                     description: Faceted search aggregations for filtering
-                    examples: *ref_136
+                    examples: *ref_138
                   timestamp:
                     type: string
                     format: date-time
@@ -64346,7 +64962,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_140
+                examples: &ref_142
                   - success: true
                     data:
                       id: 123
@@ -64453,7 +65069,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_140
+                examples: *ref_142
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '404':
@@ -64563,15 +65179,15 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '400': &ref_141
+        '400': &ref_143
           $ref: '#/components/responses/BadRequestError'
-        '401': &ref_142
+        '401': &ref_144
           $ref: '#/components/responses/UnauthorizedError'
-        '403': &ref_143
+        '403': &ref_145
           $ref: '#/components/responses/ForbiddenError'
-        '404': &ref_144
+        '404': &ref_146
           $ref: '#/components/responses/NotFoundError'
-        '500': &ref_145
+        '500': &ref_147
           $ref: '#/components/responses/InternalServerError'
   /api/v1/spaces/public/{token}:
     get:
@@ -64671,11 +65287,11 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}:
     get:
       tags:
@@ -64776,11 +65392,11 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}/members:
     get:
       tags:
@@ -64884,11 +65500,11 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}/practices:
     get:
       tags:
@@ -64992,11 +65608,11 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}/home-page:
     get:
       tags:
@@ -65078,7 +65694,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_146
+                examples: &ref_148
                   - success: true
                     data:
                       id: 123
@@ -65097,11 +65713,11 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
     post:
       tags:
         - Spaces
@@ -65187,12 +65803,12 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_146
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+                examples: *ref_148
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}/home-page/publish:
     post:
       tags:
@@ -65274,12 +65890,12 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_146
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+                examples: *ref_148
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}/blocks:
     post:
       tags:
@@ -65368,7 +65984,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_147
+                examples: &ref_149
                   - success: true
                     data:
                       id: 123
@@ -65387,11 +66003,11 @@ paths:
                     meta:
                       cacheHit: true
                       processingTime: 23.1
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}/blocks/{blockId}:
     patch:
       tags:
@@ -65490,12 +66106,12 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_147
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+                examples: *ref_149
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
     delete:
       tags:
         - Spaces
@@ -65525,11 +66141,11 @@ paths:
       responses:
         '200':
           description: 區塊已刪除
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}/blocks/{blockId}/move:
     post:
       tags:
@@ -65628,12 +66244,12 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_147
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+                examples: *ref_149
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}/blocks/{blockId}/publish:
     post:
       tags:
@@ -65732,12 +66348,12 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_147
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+                examples: *ref_149
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/spaces/{id}/blocks/{blockId}/draft:
     post:
       tags:
@@ -65831,12 +66447,12 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_147
-        '400': *ref_141
-        '401': *ref_142
-        '403': *ref_143
-        '404': *ref_144
-        '500': *ref_145
+                examples: *ref_149
+        '400': *ref_143
+        '401': *ref_144
+        '403': *ref_145
+        '404': *ref_146
+        '500': *ref_147
   /api/v1/surveys:
     post:
       tags:
@@ -66836,7 +67452,7 @@ paths:
                     - user
                     - review
                   description: 實體類型
-                  examples: &ref_148
+                  examples: &ref_150
                     - resource
                     - project
                     - idea
@@ -66845,7 +67461,7 @@ paths:
                     - circle
                     - user
                     - review
-                  enumDescriptions: &ref_149
+                  enumDescriptions: &ref_151
                     resource: 學習資源
                     project: 專案計畫
                     idea: 創意想法
@@ -66860,7 +67476,7 @@ paths:
                   maxLength: 50
                   pattern: ^[a-zA-Z0-9\u4e00-\u9fa5_-]+$
                   description: 標籤名稱
-                  examples: &ref_150
+                  examples: &ref_152
                     - React
                     - JavaScript
                     - 前端開發
@@ -67001,15 +67617,15 @@ paths:
                     - user
                     - review
                   description: 實體類型
-                  examples: *ref_148
-                  enumDescriptions: *ref_149
+                  examples: *ref_150
+                  enumDescriptions: *ref_151
                 tagName:
                   type: string
                   minLength: 1
                   maxLength: 50
                   pattern: ^[a-zA-Z0-9\u4e00-\u9fa5_-]+$
                   description: 標籤名稱
-                  examples: *ref_150
+                  examples: *ref_152
               required:
                 - entityId
                 - entityType
@@ -67143,8 +67759,8 @@ paths:
               - user
               - review
             description: 實體類型
-            examples: *ref_148
-            enumDescriptions: *ref_149
+            examples: *ref_150
+            enumDescriptions: *ref_151
           required: true
           description: 實體類型
           name: entityType
@@ -68430,7 +69046,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_151
+                examples: &ref_153
                   - success: true
                     data:
                       id: 123
@@ -68529,7 +69145,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_152
+                examples: &ref_154
                   - success: true
                     data:
                       id: 123
@@ -68639,7 +69255,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_151
+                examples: *ref_153
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -68796,7 +69412,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_156
+                examples: &ref_158
                   - success: true
                     data:
                       id: 123
@@ -68900,7 +69516,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: &ref_157
+                examples: &ref_159
                   - success: true
                     data:
                       id: 123
@@ -69058,7 +69674,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_152
+                examples: *ref_154
         '404':
           $ref: '#/components/responses/NotFoundError'
         '500':
@@ -69147,7 +69763,7 @@ paths:
             maxLength: 50
             description: 按偏好設定分類篩選
             example: 學習偏好
-            examples: *ref_153
+            examples: *ref_155
           required: false
           description: 按偏好設定分類篩選
           name: category
@@ -69158,7 +69774,7 @@ paths:
             default: false
             description: 是否包含系統層級的偏好設定
             example: false
-            examples: *ref_154
+            examples: *ref_156
           required: false
           description: 是否包含系統層級的偏好設定
           name: includeSystem
@@ -69948,7 +70564,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_155
+                examples: *ref_157
         '404':
           $ref: '#/components/responses/NotFoundError'
         '500':
@@ -70035,7 +70651,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_152
+                examples: *ref_154
         '404':
           $ref: '#/components/responses/NotFoundError'
         '500':
@@ -70128,7 +70744,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_156
+                examples: *ref_158
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -70227,7 +70843,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_157
+                examples: *ref_159
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
@@ -70482,7 +71098,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_140
+                examples: *ref_142
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
@@ -70574,7 +71190,7 @@ paths:
                   - data
                   - timestamp
                 description: Standard success response format
-                examples: *ref_140
+                examples: *ref_142
         '400':
           $ref: '#/components/responses/BadRequestError'
         '401':
