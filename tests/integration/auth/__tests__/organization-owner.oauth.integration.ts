@@ -521,6 +521,25 @@ describe('Actual Passport / Redis / PostgreSQL owner invitation flow', () => {
     expect(second.headers['set-cookie'] ?? []).not.toEqual(expect.arrayContaining([expect.stringMatching(/^auth_token=/)]));
   });
 
+  it.each(['parameter', 'encoded-state'] as const)('starts Google sign-in for the summary reflection anchor through %s', async entry => {
+    const destination = '/practices/82ea5545-a579-4890-a633-acf01e4cbbe1/summary?writeReflection=1#practice-reflection';
+    const pending: State = { redirectUrl: destination, source: 'app', timestamp: Date.now(), nonce: randomUUID() };
+    const query = entry === 'encoded-state'
+      ? { state: Buffer.from(JSON.stringify(pending)).toString('base64url') }
+      : { redirectUrl: destination, source: 'app' };
+    const response = await request(server).get('/api/v1/auth/google').query(query).expect(302);
+    const authorization = new URL(response.headers.location);
+    expect(authorization.origin).toBe('https://accounts.google.com');
+    const encodedState = authorization.searchParams.get('state');
+    if (!encodedState) throw new Error('Google authorization redirect is missing state.');
+    const state = JSON.parse(Buffer.from(encodedState, 'base64url').toString()) as State;
+    nonces.add(state.nonce);
+    expect(state.redirectUrl).toBe(destination);
+    const stored = await redis.get(`oauth_nonce:${state.nonce}`);
+    if (!stored) throw new Error('Summary login nonce was not stored.');
+    expect(JSON.parse(stored)).toEqual(expect.objectContaining({ redirectUrl: destination, source: 'app' }));
+  });
+
   it('rejects an external return URL at initiation without creating a provider request', async () => {
     const response = await request(server).get('/api/v1/auth/google').query({ redirectUrl: 'https://outside.example.test/', source: 'app' }).expect(302);
     expect(response.headers.location).toContain('/auth/error?reason=invalid_redirect_uri');
