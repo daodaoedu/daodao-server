@@ -11,6 +11,10 @@ const getAllowedCustomSchemes = (): string[] => {
   return schemes.split(',').map(s => s.trim());
 };
 
+/** 原始輸入是否含 ASCII 控制字元（不可先 trim 再檢查）。 */
+const hasControlCharacters = (value: string): boolean =>
+  Array.from(value).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+
 /**
  * 驗證 redirect URI 是否安全
  * @param redirectUri - 要驗證的 URI
@@ -30,8 +34,12 @@ export const isValidRedirectUri = (redirectUri: string): boolean => {
 
   // 允許相對路徑（只能以 / 開頭，不能有 //）
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    // 驗證相對路徑格式
-    return /^\/[a-zA-Z0-9\-_./]*(\?[a-zA-Z0-9\-_=&%.]*)?$/.test(trimmed);
+    // 不讓 trim 將原始控制字元藏掉（尤其新增的錨點前後）。
+    if (hasControlCharacters(redirectUri)) {
+      return false;
+    }
+    // 保留原路徑／查詢限制；允許登入後回到同頁的安全錨點（例如實踐回顧區）。
+    return /^\/[a-zA-Z0-9\-_./]*(\?[a-zA-Z0-9\-_=&%.]*)?(#[a-zA-Z0-9\-_]+)?$/.test(trimmed);
   }
 
   // 允許 custom schemes
@@ -65,6 +73,11 @@ export const validateRedirectParam = (param: unknown): string | null => {
   }
 
   const trimmed = param.trim();
+
+  // 此入口會先清理再交給 isValidRedirectUri，須保留站內原始輸入的控制字元檢查。
+  if (trimmed.startsWith('/') && hasControlCharacters(param)) {
+    return null;
+  }
 
   // 空字串或過長
   if (!trimmed || trimmed.length > 2048) {
