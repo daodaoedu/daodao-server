@@ -21,7 +21,7 @@ const exportOutcome = async (programId: number, cohortId: number, actorId: numbe
       user: { select: { nickname: true, practices: {
         where: { cohort_id: cohortId, deleted_at: null },
         select: {
-          id: true, user_id: true, template_id: true, title: true, start_date: true, end_date: true, reflection: true,
+          id: true, user_id: true, template_id: true, title: true, start_date: true, end_date: true,
           practice_templates: { select: { title: true } },
           practice_checkins: { orderBy: { created_at: 'desc' }, select: { note: true, checkin_date: true } }
         }
@@ -37,7 +37,8 @@ const exportOutcome = async (programId: number, cohortId: number, actorId: numbe
         .filter(checkin => isWithinPracticePeriod({ checkinDate: checkin.checkin_date.toISOString().slice(0, 10) }, scoped))
         .slice(0, CHECKIN_SUMMARY_LIMIT)
         .flatMap(checkin => checkin.note ? [checkin.note] : []);
-      return { practiceGroup: practiceGroupKey(scoped), title: scoped.title, checkinSummary: notes, reflectionExcerpt: practice.reflection?.slice(0, 300) ?? null };
+      // daodao#598：實踐回顧（reflection／next_intent）僅本人可讀，不匯出給組織
+      return { practiceGroup: practiceGroupKey(scoped), title: scoped.title, checkinSummary: notes };
     })
   }] : []);
   await prisma.$executeRaw`

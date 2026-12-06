@@ -1563,6 +1563,7 @@ export const operationSuccessApiResponseSchema = apiSuccessResponseSchema(operat
 // 更新實踐反思請求
 export const patchReflectionSchema = z.object({
   reflection: z.string()
+    .trim()
     .min(1, '反思內容不可為空')
     .max(2000, '反思內容不可超過 2000 字')
     .openapi({
@@ -1582,6 +1583,7 @@ registry.register('PatchReflectionRequest', patchReflectionSchema);
 // 更新「接下來我想」請求
 export const patchNextIntentSchema = z.object({
   nextIntent: z.string()
+    .trim()
     .min(1, '「接下來我想」內容不可為空')
     .max(2000, '「接下來我想」內容不可超過 2000 字')
     .openapi({
@@ -1699,6 +1701,102 @@ export const insightFeedbackResponseSchema = z.object({
   description: '建立 AI 洞察回饋回應'
 });
 export const insightFeedbackApiResponseSchema = apiSuccessResponseSchema(insightFeedbackResponseSchema);
+
+// ===== Practice Summary Page (daodao#598) =====
+
+/** 打卡 ID 陣列（practice_checkins.id 正整數）；去重保持原順序 */
+const summaryCheckinIdArraySchema = z.array(z.number().int().positive('打卡 ID 格式不正確'))
+  .max(1000, '打卡 ID 數量過多')
+  .transform(ids => Array.from(new Set(ids)));
+
+// 更新總結分享設定請求
+export const patchSummarySettingsSchema = z.object({
+  summaryPublic: z.boolean().optional().openapi({ description: '總結是否公開給訪客', example: true }),
+  hiddenPhotoCheckinIds: summaryCheckinIdArraySchema.optional().openapi({
+    description: '訪客版隱藏照片的打卡 ID（整數，須屬於此實踐；整批取代）', example: [456]
+  }),
+  hiddenNoteCheckinIds: summaryCheckinIdArraySchema.optional().openapi({
+    description: '訪客版隱藏打卡文字的打卡 ID（整數，須屬於此實踐；整批取代）', example: [457]
+  })
+}).openapi('PatchSummarySettingsRequest', {
+  description: '更新實踐總結分享設定（僅擁有者、僅已結束實踐）',
+  example: { summaryPublic: true, hiddenPhotoCheckinIds: [456], hiddenNoteCheckinIds: [] }
+});
+registry.register('PatchSummarySettingsRequest', patchSummarySettingsSchema);
+export type PatchSummarySettingsRequest = z.infer<typeof patchSummarySettingsSchema>;
+
+// 總結分享設定回應
+export const summarySettingsResponseSchema = z.object({
+  summaryPublic: z.boolean().openapi({ description: '總結是否公開給訪客', example: false }),
+  hiddenPhotoCheckinIds: z.array(z.number().int()).openapi({ description: '訪客版隱藏照片的打卡 ID', example: [456] }),
+  hiddenNoteCheckinIds: z.array(z.number().int()).openapi({ description: '訪客版隱藏打卡文字的打卡 ID', example: [] })
+}).openapi('SummarySettingsResponse', { description: '實踐總結分享設定' });
+export const summarySettingsApiResponseSchema = apiSuccessResponseSchema(summarySettingsResponseSchema);
+
+// 首次開啟總結回應
+export const summaryFirstViewResponseSchema = z.object({
+  shouldCelebrate: z.boolean().openapi({ description: '是否為擁有者第一次開啟（只有第一次為 true，跨裝置）', example: true })
+}).openapi('SummaryFirstViewResponse', { description: '記錄首次開啟總結的結果' });
+export const summaryFirstViewApiResponseSchema = apiSuccessResponseSchema(summaryFirstViewResponseSchema);
+
+const summaryMoodSchema = z.enum(['give_up', 'frustrated', 'bored', 'neutral', 'good', 'happy']);
+
+// 總結頁中的單筆打卡（訪客版已移除隱藏的照片／文字）
+export const summaryCheckinSchema = z.object({
+  id: z.number().int().openapi({ description: '打卡 ID（practice_checkins.id）', example: 456 }),
+  checkinDate: z.string().openapi({ description: '打卡日期', example: '2024-01-20', format: 'date' }),
+  mood: summaryMoodSchema.nullable().openapi({ description: '打卡心情', example: 'happy' }),
+  note: z.string().nullable().openapi({ description: '打卡文字；訪客版被隱藏時為 null', example: '今天閱讀了第三章' }),
+  imageUrls: z.array(z.string()).openapi({ description: '打卡照片；訪客版被隱藏時為空陣列', example: [] }),
+  tags: z.array(z.string()).openapi({ description: '打卡標籤', example: ['專注'] }),
+  createdAt: z.string().openapi({ description: '建立時間', example: '2024-01-20T15:45:00.000Z', format: 'date-time' })
+}).openapi('PracticeSummaryCheckin', { description: '總結頁打卡紀錄' });
+
+export const practiceSummaryStatsSchema = z.object({
+  checkinCount: z.number().int().openapi({ description: '打卡總次數（不受訪客隱藏設定影響）', example: 12 }),
+  checkinDays: z.number().int().openapi({ description: '有打卡的天數（不同日期數）', example: 10 }),
+  practiceDays: z.number().int().nullable().openapi({ description: '實踐期間天數（開始日到結束日，含頭尾）', example: 14 }),
+  moodCounts: z.record(z.string(), z.number().int()).openapi({ description: '各心情出現次數', example: { happy: 5, good: 3 } }),
+  tagFrequencies: z.array(z.object({
+    tag: z.string().openapi({ description: '標籤名稱', example: '專注' }),
+    count: z.number().int().openapi({ description: '出現次數', example: 4 })
+  })).openapi({ description: '打卡標籤出現次數（由多到少）' })
+}).openapi('PracticeSummaryStats', { description: '總結頁統計（訪客版不因隱藏設定而減少）' });
+
+export const practiceSummaryOwnerSchema = z.object({
+  reflection: z.string().nullable().openapi({ description: '「這次的收穫」（僅本人）', example: null }),
+  nextIntent: z.string().nullable().openapi({ description: '「接下來想嘗試」（僅本人）', example: null }),
+  summaryPublic: z.boolean().openapi({ description: '總結是否公開', example: false }),
+  hiddenPhotoCheckinIds: z.array(z.number().int()).openapi({ description: '訪客版隱藏照片的打卡 ID', example: [] }),
+  hiddenNoteCheckinIds: z.array(z.number().int()).openapi({ description: '訪客版隱藏打卡文字的打卡 ID', example: [] }),
+  hasViewedSummary: z.boolean().openapi({ description: '擁有者是否已開啟過總結（慶祝動畫已播過）', example: false })
+}).openapi('PracticeSummaryOwnerData', { description: '僅擁有者可見的總結資料' });
+
+export const practiceSummaryResponseSchema = z.object({
+  viewer: z.enum(['owner', 'visitor']).openapi({ description: '目前檢視者身分', example: 'owner' }),
+  practice: z.object({
+    id: z.string().openapi({ description: '實踐 external ID（UUID）' }),
+    title: z.string().openapi({ description: '實踐名稱', example: '每日閱讀 30 分鐘' }),
+    startDate: z.string().nullable().openapi({ description: '開始日', example: '2024-01-15', format: 'date' }),
+    endDate: z.string().nullable().openapi({ description: '結束日', example: '2024-01-28', format: 'date' }),
+    status: z.string().openapi({ description: '實踐狀態', example: 'completed' }),
+    expectedOutcome: z.string().nullable().openapi({ description: '最初的目標；訪客僅在擁有者選擇分享時提供', example: null }),
+    cohortName: z.string().nullable().openapi({ description: '所屬場次名稱', example: null }),
+    organizationName: z.string().nullable().openapi({ description: '所屬組織名稱', example: null }),
+    owner: z.object({
+      id: z.string().openapi({ description: '擁有者 external ID' }),
+      name: z.string().openapi({ description: '擁有者暱稱', example: '小島' }),
+      avatar: z.string().nullable().openapi({ description: '擁有者頭像 URL', example: null })
+    })
+  }),
+  stats: practiceSummaryStatsSchema,
+  checkins: z.array(summaryCheckinSchema).openapi({ description: '打卡紀錄（日期由舊到新）；訪客版不含被完全隱藏的打卡' }),
+  owner: practiceSummaryOwnerSchema.optional().openapi({ description: '僅 viewer=owner 時提供' })
+}).openapi('PracticeSummaryResponse', { description: '實踐結束後的總結頁資料' });
+export const practiceSummaryApiResponseSchema = apiSuccessResponseSchema(practiceSummaryResponseSchema);
+export type PracticeSummaryResponse = z.infer<typeof practiceSummaryResponseSchema>;
+export type PracticeSummaryCheckin = z.infer<typeof summaryCheckinSchema>;
+export type PracticeSummaryStats = z.infer<typeof practiceSummaryStatsSchema>;
 
 // 複製實踐回應
 export const copyPracticeResponseSchema = z.object({

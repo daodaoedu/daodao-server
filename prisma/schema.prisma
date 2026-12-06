@@ -475,6 +475,10 @@ model practices {
   next_intent_draft_id     Int?
   selected_checkin_ids     Json?                     @default("[]")
   insight_feedback         Json?
+  summary_public                   Boolean   @default(false)
+  summary_hidden_photo_checkin_ids Json      @default("[]")
+  summary_hidden_note_checkin_ids  Json      @default("[]")
+  summary_first_viewed_at          DateTime? @db.Timestamptz(6)
   future_letters           future_letters[]
   practice_buddy_requests  practice_buddy_requests[]
   practice_checkins        practice_checkins[]
