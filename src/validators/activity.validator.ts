@@ -68,6 +68,8 @@ export const activityListResponseSchema = z.array(activitySummarySchema);
 export const activityDetailResponseSchema = activitySummarySchema.extend({
   timezone: cohortTimezoneSchema,
   sessions: z.array(sessionSchema).openapi({ description: '聚會時段' }),
+  hasMeetingUrl: z.boolean().openapi({ description: '是否已設定會議連結' }),
+  meetingUrl: z.string().nullable().openapi({ description: '會議連結；只對已加入成員回傳' }),
   externalSignupUrl: z.string().nullable().openapi({ description: '外部報名連結' }),
   organization: z.object({
     name: z.string().openapi({ description: '主辦組織名稱' }),

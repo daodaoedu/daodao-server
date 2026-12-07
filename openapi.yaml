@@ -18062,6 +18062,13 @@ paths:
                           title: CohortSession
                           description: 場次聚會時段
                         description: 聚會時段
+                      hasMeetingUrl:
+                        type: boolean
+                        description: 是否已設定會議連結
+                      meetingUrl:
+                        type: string
+                        nullable: true
+                        description: 會議連結；只對已加入成員回傳
                       externalSignupUrl:
                         type: string
                         nullable: true
@@ -18114,6 +18121,8 @@ paths:
                       - joinToken
                       - timezone
                       - sessions
+                      - hasMeetingUrl
+                      - meetingUrl
                       - externalSignupUrl
                       - organization
                       - inviteMessage

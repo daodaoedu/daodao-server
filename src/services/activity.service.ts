@@ -288,15 +288,21 @@ const list = async (userId: number | null, mode?: string, now = new Date()) => {
   return { data, meta };
 };
 
-/** 活動詳情（公開；已結束仍可查看），含 location、sessions、externalSignupUrl */
+/** 活動詳情（公開；已結束仍可查看），會議連結只回傳給已加入成員。 */
 const getDetail = async (cohortId: number, userId: number | null, now = new Date()) => {
-  const row = await prisma.cohorts.findUnique({ where: { id: cohortId }, select: activitySelect });
+  const row = await prisma.cohorts.findUnique({
+    where: { id: cohortId },
+    select: { ...activitySelect, meeting_url: true }
+  });
   if (!row || !isPublicActivity(row as ActivityRow)) throw new NotFoundError('找不到活動');
   const [summary] = await buildSummaries([row as ActivityRow], userId, now);
+  const meetingUrl = row.meeting_url?.trim() || null;
   return {
     ...summary,
     timezone: row.timezone ?? 'Asia/Taipei',
     sessions: mapSessions(row.cohort_sessions),
+    hasMeetingUrl: meetingUrl !== null,
+    meetingUrl: summary.isJoined ? meetingUrl : null,
     externalSignupUrl: row.external_signup_url,
     organization: { name: row.program.organization.name, bio: row.program.organization.bio, externalLink: row.program.organization.external_link },
     inviteMessage: row.invite_message

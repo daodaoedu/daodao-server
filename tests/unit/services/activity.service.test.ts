@@ -1,10 +1,14 @@
+import express from 'express';
+import jwt from 'jsonwebtoken';
+import request, { type Test } from 'supertest';
 import { prismaMock } from '@tests/utils/prisma-mock';
 
 jest.mock('@/services/database/prisma.service', () => ({ prisma: prismaMock }));
 
 import { activityService } from '@/services/activity.service';
 import { deriveJoinability } from '@/services/cohort-run-state';
-import { NotFoundError } from '@/middleware/error.middleware';
+import { globalErrorHandler, NotFoundError } from '@/middleware/error.middleware';
+import activityRoutes from '@/routes/activity.routes';
 
 const TOKEN = '123e4567-e89b-12d3-a456-426614174000';
 const activityRow = (overrides: Record<string, unknown> = {}) => ({
@@ -24,6 +28,7 @@ const activityRow = (overrides: Record<string, unknown> = {}) => ({
   signup_method: 'island_form',
   external_signup_url: null,
   location: null,
+  meeting_url: null,
   status: 'published',
   visibility: 'public',
   cohort_sessions: [],
@@ -133,6 +138,66 @@ describe('activityService.getDetail', () => {
   ])('%s 回 404', async (_label, overrides) => {
     setupDetailMocks(activityRow(overrides));
     await expect(activityService.getDetail(1, null, now)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it.each([null, 42])('未加入的使用者（%s）只取得會議連結已設定的狀態', async (userId) => {
+    setupDetailMocks(activityRow({ meeting_url: 'https://example.com/meeting' }));
+    const detail = await activityService.getDetail(1, userId, now);
+    expect(detail).toMatchObject({ isJoined: false, hasMeetingUrl: true, meetingUrl: null });
+  });
+
+  it('已加入的使用者可以取得會議連結', async () => {
+    const meetingUrl = 'https://example.com/meeting';
+    setupDetailMocks(activityRow({ meeting_url: meetingUrl }));
+    prismaMock.cohort_enrollments.findMany.mockResolvedValueOnce([{ cohort_id: 1 }] as never);
+    const detail = await activityService.getDetail(1, 42, now);
+    expect(prismaMock.cohort_enrollments.findMany).toHaveBeenCalledWith({
+      where: { cohort_id: { in: [1] }, user_id: 42, status: 'joined' },
+      select: { cohort_id: true }
+    });
+    expect(detail).toMatchObject({ isJoined: true, hasMeetingUrl: true, meetingUrl });
+  });
+
+  it('透過 HTTP 只向目前已加入的成員回傳連結，且不快取回應', async () => {
+    const meetingUrl = 'https://example.com/meeting';
+    const members = new Set([42, 43]);
+    setupDetailMocks(activityRow({ meeting_url: meetingUrl }));
+    const app = express();
+    app.use('/api/v1/activities', activityRoutes);
+    app.use(globalErrorHandler);
+
+    /** 透過既有 optionalAuth 驗證測試簽發的令牌。 */
+    const readDetail = (userId: number | null): Test => {
+      const call = request(app).get('/api/v1/activities/1');
+      if (userId === null) return call;
+
+      prismaMock.cohort_enrollments.findMany.mockResolvedValueOnce(
+        members.has(userId) ? [{ cohort_id: 1 }] as never : []
+      );
+      return call.set('Authorization', `Bearer ${jwt.sign({ id: userId }, process.env.JWT_SECRET as string)}`);
+    };
+
+    for (const userId of [42, 43, 44, null]) {
+      const isJoined = userId !== null && members.has(userId);
+      const result = await readDetail(userId).expect(200).expect('Cache-Control', 'private, no-store');
+      expect(result.body.data).toMatchObject({
+        isJoined, hasMeetingUrl: true, meetingUrl: isJoined ? meetingUrl : null
+      });
+      if (!isJoined) expect(result.text).not.toContain(meetingUrl);
+    }
+
+    members.delete(42);
+    const formerMember = await readDetail(42).expect(200).expect('Cache-Control', 'private, no-store');
+    expect(formerMember.body.data).toMatchObject({
+      isJoined: false, hasMeetingUrl: true, meetingUrl: null
+    });
+    expect(formerMember.text).not.toContain(meetingUrl);
+  });
+
+  it('沒有會議連結時回傳未設定', async () => {
+    setupDetailMocks(activityRow());
+    const detail = await activityService.getDetail(1, null, now);
+    expect(detail).toMatchObject({ hasMeetingUrl: false, meetingUrl: null });
   });
 
   it('已結束仍可查看', async () => {
