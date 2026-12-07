@@ -13,6 +13,7 @@ const list = asyncHandler(async (req: Request, res: Response) => {
 
 /** 活動詳情（公開） */
 const detail = asyncHandler(async (req: Request, res: Response) => {
+  res.set('Cache-Control', 'private, no-store');
   res.json(createSuccessResponse(activityDetailResponseSchema.parse(await activityService.getDetail(Number(req.params.cohortId), req.user?.id ?? null))));
 });
 
