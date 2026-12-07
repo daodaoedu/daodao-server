@@ -1,18 +1,25 @@
 import { Prisma } from '../../generated/prisma';
 import { bulkEnqueueEmails, type EmailJobData } from '../queues/email.queue';
+import { taipeiToday } from '../utils/date-utils';
 import { prisma } from './database/prisma.service';
 import { generateCohortWeeklyDigestEmail } from './email/cohort-weekly-digest-template';
 
 interface CountRow { count: bigint }
 interface AttentionRow { user_id: number; nickname: string | null }
 
+/** Queue weekly digests for published cohorts active on the current Taipei calendar day. */
 export const sendWeeklyCohortDigests = async (now = new Date()): Promise<number> => {
+  const today = taipeiToday(now);
   const periodStart = new Date(now);
   periodStart.setUTCDate(periodStart.getUTCDate() - 7);
   const interruptedBefore = new Date(now);
   interruptedBefore.setUTCDate(interruptedBefore.getUTCDate() - 3);
   const cohorts = await prisma.cohorts.findMany({
-    where: { status: 'published' },
+    where: {
+      status: 'published',
+      start_date: { lte: today },
+      end_date: { gte: today }
+    },
     select: {
       id: true,
       display_name: true,

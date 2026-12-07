@@ -52,4 +52,21 @@ describe('sendWeeklyCohortDigests', () => {
     })]);
     expect(createEvent).not.toHaveBeenCalled();
   });
+
+  it('uses the new Taipei date at midnight and queues no digest when no cohort qualifies', async () => {
+    prismaMock.cohorts.findMany.mockResolvedValueOnce([]);
+    const now = new Date('2026-07-20T16:00:00.000Z');
+    const today = new Date('2026-07-21T00:00:00.000Z');
+
+    await expect(sendWeeklyCohortDigests(now)).resolves.toBe(0);
+
+    expect(prismaMock.cohorts.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: {
+        status: 'published',
+        start_date: { lte: today },
+        end_date: { gte: today }
+      }
+    }));
+    expect(bulkEnqueueEmails).toHaveBeenLastCalledWith([]);
+  });
 });
