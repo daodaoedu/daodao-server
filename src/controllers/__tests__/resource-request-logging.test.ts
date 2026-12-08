@@ -66,4 +66,14 @@ describe('resource requests do not print the caller or body to stdout', () => {
     await request(app).patch('/resources/r-1').send({ description: SECRET_MARKER }).expect(200);
     expectNothingSensitiveLogged();
   });
+
+  it('rejecting an anonymous update without echoing its body', async () => {
+    const anonymous = express();
+    anonymous.use(express.json());
+    anonymous.patch('/resources/:resourceId', updateResource);
+    anonymous.use(globalErrorHandler);
+
+    await request(anonymous).patch('/resources/r-1').send({ description: SECRET_MARKER }).expect(401);
+    expect(stdout.join('\n')).not.toContain(SECRET_MARKER);
+  });
 });
