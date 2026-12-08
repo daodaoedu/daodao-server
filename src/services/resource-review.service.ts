@@ -216,9 +216,6 @@ export async function getReviews(
     }
     
     where.resource_id = resource.id;
-    
-    // 調試：輸出映射結果
-    console.log(`🔍 資源映射: UUID ${filters.resourceId} -> 數字ID ${resource.id}`);
   }
 
   // 處理游標分頁

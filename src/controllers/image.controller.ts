@@ -15,6 +15,7 @@ import {
 } from '../services/r2.service';
 import { asyncHandler, BadRequestError, ForbiddenError, UnauthorizedError } from '../middleware/error.middleware';
 import { prisma } from '../services/database/prisma.service';
+import { loggerService } from '../services/logging/logger.service';
 import { createSuccessResponse, createErrorResponse } from '../utils/response-helper';
 import {
   ALLOWED_MIME_TYPES,
@@ -175,7 +176,7 @@ export const uploadMultipleImages = asyncHandler(async (req: MulterRequest, res:
     if (uploadedFiles.length > 0) {
       try {
         await deleteMultipleFromR2Api(uploadedFiles);
-        console.log(`Cleaned up ${uploadedFiles.length} uploaded files due to process error`);
+        loggerService.info('Cleaned up uploaded files after process error', { count: uploadedFiles.length });
       } catch (cleanupError) {
         console.error('Error cleaning up uploaded files:', cleanupError);
       }
