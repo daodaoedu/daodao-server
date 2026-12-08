@@ -9,6 +9,10 @@ import { appendSystemMessage } from './chat-room.service';
 import { CHAT_SYSTEM_EVENTS } from '../constants/chat';
 import { recordCohortActivationJoin } from './cohort-activation-evidence.service';
 import { getCohortUnavailableReasons } from '../domain/cohort.rules';
+import { enqueueEmail } from '../queues/email.queue';
+import { isSkipped, resolveTemplate } from './email/template-resolver.service';
+import { cohortInviteClaimedDescriptor } from './email/template-descriptors';
+import { loggerService } from './logging/logger.service';
 
 const visibilityNotice = '加入後，你的本期打卡內容將對教練與同期學員可見。';
 const cohortSelect = {
@@ -241,6 +245,25 @@ const join = async (token: string, userId: number, consent: boolean, now = new D
       })));
     } catch (error) {
       console.error('CohortInviteEmailMismatch notification failed:', error);
+    }
+    // 通知受邀信箱：名額被別的帳號用掉了。只在 invited→joined 這一次轉換寄（重試不會再進來），
+    // 交給郵件佇列非同步寄送；後台停用模板就不寄，任何失敗都不影響已完成的加入
+    const invitedEmail = target.invitation?.email?.trim();
+    if (invitedEmail) {
+      try {
+        const resolved = await resolveTemplate(cohortInviteClaimedDescriptor, {
+          organizationName: target.cohort.program.organization.name,
+          cohortName,
+          joinerName: user?.nickname ?? '未設定暱稱的帳號'
+        });
+        if (isSkipped(resolved)) {
+          loggerService.info('cohort-invite-claimed 模板已停用，不寄通知信', { enrollmentId: result.enrollmentId });
+        } else {
+          await enqueueEmail({ to: invitedEmail, subject: resolved.subject, html: resolved.html, emailType: 'cohort_invite_claimed', priority: 'P1' });
+        }
+      } catch (error) {
+        console.error('cohort-invite-claimed email failed:', error);
+      }
     }
   }
   // 聊天室系統訊息：成員加入（best-effort）

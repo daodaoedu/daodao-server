@@ -4,8 +4,13 @@ const createEvent = jest.fn().mockResolvedValue(undefined);
 jest.mock('@/services/notification-event.service', () => ({
   notificationEventService: { createEvent: (...args: unknown[]): unknown => createEvent(...args) }
 }));
+const enqueueEmail = jest.fn().mockResolvedValue('job-1');
+jest.mock('@/queues/email.queue', () => ({
+  enqueueEmail: (...args: unknown[]): unknown => enqueueEmail(...args)
+}));
 import { cohortJoinService } from '@/services/cohort-join.service';
 import { ConflictError } from '@/middleware/error.middleware';
+import { invalidateTemplateCache } from '@/services/email/template-resolver.service';
 
 const token = '123e4567-e89b-12d3-a456-426614174000';
 const cohort = { id: 8, program_id: 3, display_name: '夏季期', start_date: new Date('2026-07-01'), end_date: new Date('2026-08-31'), join_deadline: null, capacity: 2, invite_message: '一起行動', status: 'published', join_paused: false, cohort_sessions: [], interaction_modes: [], fee_type: 'free', signup_method: 'island_form', program: { organization_id: 5, organization: { name: '島島', bio: '社群', external_link: 'https://example.com' } } };
@@ -13,6 +18,9 @@ const cohort = { id: 8, program_id: 3, display_name: '夏季期', start_date: ne
 describe('cohortJoinService', () => {
   beforeEach(() => {
     createEvent.mockClear();
+    enqueueEmail.mockReset().mockResolvedValue('job-1');
+    invalidateTemplateCache();
+    prismaMock.email_templates.findUnique.mockResolvedValue(null);
     setupTransactionMock();
     prismaMock.cohort_templates.findMany.mockResolvedValue([]);
     prismaMock.cohort_enrollments.findMany.mockResolvedValue([]);
@@ -124,6 +132,83 @@ describe('cohortJoinService', () => {
       }
     });
 
+    describe('notice to the invited address (daodao#619 follow-up)', () => {
+      it('queues exactly one notice to the invited address naming the cohort, organization and joiner nickname, never the joiner email', async () => {
+        arrangeInvitation('invited@example.com', 'someone-else@example.com');
+
+        await cohortJoinService.join(token, 42, true, joinedAt);
+
+        expect(enqueueEmail).toHaveBeenCalledTimes(1);
+        const job = enqueueEmail.mock.calls[0]?.[0] as { to: string; subject: string; html: string; emailType: string; replyTo?: string };
+        expect(job.to).toBe('invited@example.com');
+        expect(job.emailType).toBe('cohort_invite_claimed');
+        expect(job.replyTo).toBeUndefined();
+        expect(job.subject).toContain('夏季期');
+        expect(job.html).toContain('夏季期');
+        expect(job.html).toContain('島島');
+        expect(job.html).toContain('小島');
+        expect(`${job.subject}${job.html}`).not.toContain('someone-else@example.com');
+      });
+
+      it('fills the admin-managed template variables when the template exists in the database', async () => {
+        arrangeInvitation('invited@example.com', 'someone-else@example.com');
+        prismaMock.email_templates.findUnique.mockResolvedValue({
+          slug: 'cohort-invite-claimed', is_active: true, preheader: null,
+          subject: '主旨 {{cohortName}}', body: '<p>[{{organizationName}}][{{cohortName}}][{{joinerName}}]</p>'
+        } as never);
+
+        await cohortJoinService.join(token, 42, true, joinedAt);
+
+        expect(prismaMock.email_templates.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { slug: 'cohort-invite-claimed' } }));
+        const job = enqueueEmail.mock.calls[0]?.[0] as { subject: string; html: string };
+        expect(job.subject).toBe('主旨 夏季期');
+        expect(job.html).toContain('[島島][夏季期][小島]');
+      });
+
+      it('does not mail the invited address when the account email matches the invitation', async () => {
+        arrangeInvitation(' Invited@Example.COM ', 'invited@example.com');
+
+        await cohortJoinService.join(token, 42, true, joinedAt);
+
+        expect(enqueueEmail).not.toHaveBeenCalled();
+      });
+
+      it('does not mail anyone for a shareable-link join', async () => {
+        prismaMock.cohorts.findUnique.mockResolvedValue(cohort as never);
+        prismaMock.cohort_enrollments.count.mockResolvedValue(0);
+        prismaMock.users.findUnique.mockResolvedValue({ nickname: '小島', contacts: { email: 'walk-in@example.com' } } as never);
+        prismaMock.$queryRaw.mockResolvedValue([{ id: 8, capacity: 2 }] as never);
+        prismaMock.cohort_enrollments.upsert.mockResolvedValue({ id: 100, cohort_id: 8, status: 'joined' } as never);
+
+        await cohortJoinService.join(token, 42, true, joinedAt);
+
+        expect(enqueueEmail).not.toHaveBeenCalled();
+      });
+
+      it('sends nothing when the template is switched off in admin, and the join and organizer notifications still go through', async () => {
+        arrangeInvitation('invited@example.com', 'someone-else@example.com');
+        prismaMock.email_templates.findUnique.mockResolvedValue({
+          slug: 'cohort-invite-claimed', is_active: false, preheader: null, subject: '主旨', body: '<p>x</p>'
+        } as never);
+
+        await expect(cohortJoinService.join(token, 42, true, joinedAt)).resolves.toEqual({ enrollmentId: 99, cohortId: 8, status: 'joined' });
+
+        expect(enqueueEmail).not.toHaveBeenCalled();
+        expect(mismatchEvents()).toHaveLength(2);
+      });
+
+      it('keeps the join successful and still notifies organizers when queueing the mail fails', async () => {
+        arrangeInvitation('invited@example.com', 'someone-else@example.com');
+        enqueueEmail.mockRejectedValue(new Error('redis down'));
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+        await expect(cohortJoinService.join(token, 42, true, joinedAt)).resolves.toEqual({ enrollmentId: 99, cohortId: 8, status: 'joined' });
+
+        expect(mismatchEvents()).toHaveLength(2);
+        consoleError.mockRestore();
+      });
+    });
+
     it('treats addresses that differ only by case or surrounding spaces as the same person', async () => {
       arrangeInvitation(' Invited@Example.COM ', 'invited@example.com');
 
@@ -188,6 +273,7 @@ describe('cohortJoinService', () => {
         data: expect.objectContaining({ email_mismatch_at: joinedAt })
       }));
       expect(mismatchEvents()).toHaveLength(0);
+      expect(enqueueEmail).toHaveBeenCalledTimes(1);
       consoleError.mockRestore();
     });
 
@@ -204,6 +290,7 @@ describe('cohortJoinService', () => {
 
       expect(prismaMock.cohort_enrollments.update).not.toHaveBeenCalled();
       expect(createEvent).not.toHaveBeenCalled();
+      expect(enqueueEmail).not.toHaveBeenCalled();
     });
   });
 
