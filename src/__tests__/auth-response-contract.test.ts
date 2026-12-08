@@ -78,7 +78,7 @@ jest.mock('../services/auth/oauth.service', () => ({
   authenticateGoogleCallback: (_req: Request, _res: Response, next: NextFunction): void => next()
 }));
 jest.mock('../middleware/auth', () => ({
-  authenticateAny: (req: Request, _res: Response, next: NextFunction): void => {
+  optionalAuth: (req: Request, _res: Response, next: NextFunction): void => {
     req.user = { id: internalDbId, _id: testExternalId } as Request['user']; next();
   }
 }));

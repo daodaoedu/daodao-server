@@ -30,7 +30,7 @@ jest.mock('../../services/auth/oauth.service', () => ({
   authenticateGoogleCallback: (_req: Request, _res: Response, next: NextFunction): void => next()
 }));
 jest.mock('../../middleware/auth', () => ({
-  authenticateAny: (_req: Request, _res: Response, next: NextFunction): void => next()
+  optionalAuth: (_req: Request, _res: Response, next: NextFunction): void => next()
 }));
 // The existing router's gate is controlled here; shared Redis budgets have their own integration tests.
 jest.mock('../../middleware/rate-limit.middleware', () => ({

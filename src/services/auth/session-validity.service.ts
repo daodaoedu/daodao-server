@@ -66,10 +66,20 @@ const readActiveFromDb = async (userId: number): Promise<boolean> => {
   return Boolean(user) && user?.is_active !== false;
 };
 
+/** 狀態變更時覆寫快取（停用、啟用、刪除），一定蓋掉舊值。 */
 const cacheUserActive = async (userId: number, isActive: boolean): Promise<boolean> => {
   const written = await tryRedis('cache-user-status', () =>
     redis.set(userStatusKey(userId), isActive ? '1' : '0', 'EX', USER_STATUS_CACHE_SECONDS));
   return written !== undefined;
+};
+
+/**
+ * 請求路徑上把 DB 讀到的狀態回填快取：只在快取不存在時寫入（NX）。
+ * 避免「先讀到啟用 → 管理員停用並寫入 '0' → 這個請求再寫回 '1'」讓停用延後最多 60 秒。
+ */
+const fillUserActiveCache = async (userId: number, isActive: boolean): Promise<void> => {
+  await tryRedis('fill-user-status', () =>
+    redis.set(userStatusKey(userId), isActive ? '1' : '0', 'EX', USER_STATUS_CACHE_SECONDS, 'NX'));
 };
 
 /**
@@ -102,7 +112,7 @@ export const assertSessionActive = async (token: string, payload: UserJwtPayload
     isActive = status === '1';
   } else {
     isActive = await readActiveFromDb(userId);
-    if (cached) await cacheUserActive(userId, isActive);
+    if (cached) await fillUserActiveCache(userId, isActive);
   }
 
   if (!isActive) {

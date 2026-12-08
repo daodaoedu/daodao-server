@@ -73,7 +73,8 @@ function redisUp(): void {
   redisMock.get.mockImplementation(async (key: string) => store.get(key) ?? null);
   redisMock.mget.mockImplementation(async (...keys: Array<string | string[]>) =>
     keys.flat().map(key => store.get(key) ?? null));
-  redisMock.set.mockImplementation(async (key: string, value: unknown) => {
+  redisMock.set.mockImplementation(async (key: string, value: unknown, ...options: unknown[]) => {
+    if (options.includes('NX') && store.has(key)) return null;
     store.set(key, String(value));
     return 'OK';
   });
@@ -133,6 +134,29 @@ describe('deactivated accounts (server#199)', () => {
     store.clear();
     dbUser = null;
     expect((await request(app()).get('/protected').set(bearer(loginToken('b')))).status).toBe(401);
+  });
+
+  it('does not let a request that read the old status undo a concurrent deactivation', async () => {
+    const token = loginToken('web');
+    const findUser = jest.mocked(prisma.users.findUnique);
+    const realLookup = findUser.getMockImplementation();
+    // The status lookup reads "active", then an admin deactivates before the request caches it.
+    findUser.mockImplementationOnce((async (args: { where: { id?: number } }) => {
+      const stale = await (realLookup as (a: unknown) => Promise<Row | null>)(args);
+      await adminUserService.toggleUserStatus(USER_ID, false, 1);
+      return stale;
+    }) as never);
+
+    expect((await request(app()).get('/protected').set(bearer(token))).status).toBe(200);
+    expect((await request(app()).get('/protected').set(bearer(token))).status).toBe(401);
+  });
+
+  it('lets a deactivated user log out and clears the auth cookie', async () => {
+    const token = loginToken('web');
+    (dbUser as Row).is_active = false;
+    const response = await request(app()).post('/api/v1/auth/logout').set(bearer(token));
+    expect(response.status).toBe(200);
+    expect(String(response.headers['set-cookie'])).toContain(`${getAuthCookieName()}=;`);
   });
 
   it('still blocks deactivated accounts and admits active ones when Redis is down', async () => {

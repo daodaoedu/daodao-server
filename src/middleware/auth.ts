@@ -81,6 +81,11 @@ export const optionalAuth: RequestHandler = async (req: Request, res: Response, 
     req.user = payload;
     req.isTemporary = payload.isTemp || false;
   } catch (error) {
+    // 非認證錯誤（例如 DB 暫時不可用）不可默默把已登入用戶當成匿名
+    if (!(error instanceof UnauthorizedError)) {
+      next(error);
+      return;
+    }
     // token 無效，直接繼續（不拋出錯誤）
   }
   next();
@@ -152,11 +157,11 @@ export const authenticateWithOptions = (options: AuthMiddlewareOptions = {}): Re
       // 驗證簽章，並確認未登出撤銷、帳號仍啟用
       payload = await verifyLoginToken(token);
     } catch (error) {
-      if (required) {
-        // 非認證錯誤（例如 DB 暫時不可用）交給錯誤處理回 5xx，避免前端誤判為登出
+      if (required || !(error instanceof UnauthorizedError)) {
+        // 非認證錯誤（例如 DB 暫時不可用）交給錯誤處理回 5xx，避免前端誤判為登出或默默當成匿名
         next(error);
       } else {
-        // 非必需認證時忽略錯誤
+        // 非必需認證時忽略無效 token
         next();
       }
       return;
