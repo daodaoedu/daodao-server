@@ -32,6 +32,10 @@ describe('updateBlockSchema link urls', () => {
     });
   });
 
+  it('keeps accepting scheme-less text so existing blur-save input is not rejected', () => {
+    expect(updateBlockSchema.safeParse(linkPayload('docs.google.com/document/d/abc')).success).toBe(true);
+  });
+
   it('still lets an event have no url', () => {
     expect(updateBlockSchema.safeParse(eventPayload(null)).success).toBe(true);
   });
