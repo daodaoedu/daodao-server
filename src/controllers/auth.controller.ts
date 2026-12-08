@@ -39,6 +39,8 @@ import { loggerService } from '../services/logging/logger.service';
 import { isCustomScheme, buildRedirectUrl } from '../utils/redirect-validation';
 import { oauthNonceService } from '../services/auth/oauth-nonce.service';
 import { authCodeService } from '../services/auth/auth-code.service';
+import { sessionValidityService } from '../services/auth/session-validity.service';
+import { verifyLoginToken } from '../services/auth/login-token.service';
 import { extractDeviceInfo } from '../utils/device-info.utils';
 import { isAdminRoleName } from '../constants/roles';
 
@@ -273,13 +275,22 @@ export const googleCallback = asyncHandler(async (req: Request, res: Response) =
 /**
  * 登出
  * POST /api/auth/logout
- * 清除認證 Cookie
+ * 撤銷目前的 token 並清除認證 Cookie
  */
-export const logout = asyncHandler(async (_req: Request, res: Response) => {
+export const logout = asyncHandler(async (req: Request, res: Response) => {
+  // 撤銷這次請求帶來的 token，之後同一個 token（Cookie 或 Bearer）都會被拒絕
+  const token = getAuthToken(req);
+  if (token) {
+    const revoked = await sessionValidityService.revokeToken(token);
+    if (!revoked) {
+      loggerService.error('Logout could not revoke token', {
+        event: 'auth_logout_revoke_failed'
+      });
+    }
+  }
+
   // 清除認證 Cookie
   clearAuthCookie(res);
-
-  // 如果需要服務端登出，可以實現 token 黑名單機制
 
   const response = createSuccessResponse({
     message: '登出成功'
@@ -303,11 +314,31 @@ export const refreshToken = asyncHandler(async (req: Request, res: Response) => 
     throw new UnauthorizedError('缺少認證令牌');
   }
 
-  const newToken = jwtService.refreshToken(currentToken);
+  // 驗證簽章，並確認未登出撤銷、帳號仍啟用
+  const decoded = await verifyLoginToken(currentToken);
 
-  if (!newToken) {
-    throw new UnauthorizedError('令牌刷新失敗');
+  // 角色與權限一律從 DB 重讀，不沿用舊 token 的 claims
+  let roles: string[] = [];
+  let permissions: string[] = [];
+  if (!decoded.isTemp) {
+    const [rolesResponse, permissionsResponse] = await Promise.all([
+      authService.getUserRoles(decoded.id),
+      authService.getUserPermissions(decoded.id)
+    ]);
+    roles = (rolesResponse.data ?? []).map((role: { name: string }) => role.name);
+    permissions = (permissionsResponse.data ?? []).map((permission: { name: string }) => permission.name);
   }
+
+  const newToken = jwtService.generateToken({
+    id: decoded.id,
+    _id: decoded._id,
+    username: decoded.username,
+    isTemp: decoded.isTemp ?? false,
+    roles,
+    permissions,
+    // 確保新 token 與原 token 不同
+    refreshedAt: Date.now()
+  });
 
   // 更新 Cookie
   setAuthCookie(res, newToken);
@@ -352,11 +383,9 @@ export const getCurrentUser = asyncHandler(async (req: Request, res: Response) =
     throw new UnauthorizedError('缺少認證令牌');
   }
   
-  const decoded = jwtService.verifyToken(token);
-  if (decoded.error) {
-    throw new UnauthorizedError('無效的認證令牌');
-  }
-  
+  // 驗證簽章，並確認未登出撤銷、帳號仍啟用
+  const decoded = await verifyLoginToken(token);
+
   const userId = decoded.id;
   const isTemporary = decoded.isTemp || false;
   
