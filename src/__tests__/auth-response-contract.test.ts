@@ -18,8 +18,7 @@ const refreshedToken = 'eyJhbGciOiJIUzI1NiJ9.refreshed-token-value';
 
 const jwtMock = {
   verifyToken: jest.fn().mockReturnValue({ id: internalDbId, _id: testExternalId, isTemp: false }),
-  refreshToken: jest.fn().mockReturnValue(refreshedToken),
-  generateToken: jest.fn().mockReturnValue(testToken)
+  generateToken: jest.fn().mockReturnValue(refreshedToken)
 };
 
 const authServiceMock = {
@@ -47,6 +46,18 @@ const authServiceMock = {
 };
 
 jest.mock('../services/jwt.service', () => ({ jwtService: jwtMock }));
+// Session revocation has its own HTTP tests (routes/__tests__/token-revocation.test.ts);
+// here login-token verification follows the synthetic jwtMock identity.
+jest.mock('../services/auth/login-token.service', () => ({
+  verifyLoginToken: async (token: string): Promise<unknown> => {
+    const decoded = jwtMock.verifyToken(token);
+    if (decoded.error) {
+      const { UnauthorizedError } = jest.requireActual('../middleware/error.middleware');
+      throw new UnauthorizedError('無效的認證令牌');
+    }
+    return decoded;
+  }
+}));
 jest.mock('../services/auth/auth.service', () => ({ authService: authServiceMock }));
 jest.mock('../services/database/prisma.service', () => ({
   prisma: { temp_users: { findUnique: jest.fn() } }
@@ -94,7 +105,7 @@ app.use(globalErrorHandler);
 beforeEach(() => {
   jest.clearAllMocks();
   jwtMock.verifyToken.mockReturnValue({ id: internalDbId, _id: testExternalId, isTemp: false });
-  jwtMock.refreshToken.mockReturnValue(refreshedToken);
+  jwtMock.generateToken.mockReturnValue(refreshedToken);
   authServiceMock.findUserByExternalId.mockResolvedValue({
     success: true,
     data: {

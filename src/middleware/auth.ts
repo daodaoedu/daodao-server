@@ -5,7 +5,6 @@
  */
 
 import { Request, Response, NextFunction, RequestHandler } from 'express';
-import * as jwt from 'jsonwebtoken';
 import { UnauthorizedError, ForbiddenError } from '../middleware/error.middleware';
 import {
   UserJwtPayload,
@@ -15,7 +14,7 @@ import {
 } from '../types/auth.types';
 import { isTemporaryUser } from '../utils/user-type-detection';
 import { getAuthToken } from '../utils/cookie-config';
-import { isPurposeScopedToken } from '../services/email-verification-token.service';
+import { verifyLoginToken } from '../services/auth/login-token.service';
 
 // AuthRequest has been deprecated in favor of the augmented Express Request type
 
@@ -28,7 +27,7 @@ import { isPurposeScopedToken } from '../services/email-verification-token.servi
  * @param res - Express 響應對象
  * @param next - Express 下一個中間件
  */
-export const authenticateJWT: RequestHandler = (req: Request, res: Response, next: NextFunction): void => {
+export const authenticateJWT: RequestHandler = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   // 從 Cookie 或 Authorization header 取得 token
   const token = getAuthToken(req);
 
@@ -37,36 +36,19 @@ export const authenticateJWT: RequestHandler = (req: Request, res: Response, nex
     return;
   }
 
+  let payload: UserJwtPayload;
   try {
-    // 驗證 token
-    const secret = process.env.JWT_SECRET;
-    if (!secret) {
-      throw new Error('JWT secret not configured');
-    }
-
-    const decoded = jwt.verify(token, secret);
-
-    // 將解碼後的用戶信息添加到請求對象中
-    if (typeof decoded === 'object' && decoded !== null && !isPurposeScopedToken(decoded)) {
-      req.user = decoded as UserJwtPayload;
-      req.isTemporary = decoded.isTemp || false;
-    } else {
-      throw new Error('Invalid token payload');
-    }
-
-    next();
+    // 驗證簽章，並確認未登出撤銷、帳號仍啟用
+    payload = await verifyLoginToken(token);
   } catch (error) {
-    if (error instanceof jwt.TokenExpiredError) {
-      next(new UnauthorizedError('認證令牌已過期'));
-      return;
-    } else if (error instanceof jwt.JsonWebTokenError) {
-      next(new UnauthorizedError('無效的認證令牌'));
-      return;
-    } else {
-      next(new UnauthorizedError('認證失敗'));
-      return;
-    }
+    // 非認證錯誤（例如 DB 暫時不可用）交給錯誤處理回 5xx，避免前端誤判為登出
+    next(error);
+    return;
   }
+
+  req.user = payload;
+  req.isTemporary = payload.isTemp || false;
+  next();
 };
 
 /**
@@ -83,7 +65,7 @@ export const authenticate = authenticateJWT;
  * @param res - Express 響應對象
  * @param next - Express 下一個中間件
  */
-export const optionalAuth: RequestHandler = (req: Request, res: Response, next: NextFunction): void => {
+export const optionalAuth: RequestHandler = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   // 從 Cookie 或 Authorization header 取得 token
   const token = getAuthToken(req);
 
@@ -94,22 +76,19 @@ export const optionalAuth: RequestHandler = (req: Request, res: Response, next: 
   }
 
   try {
-    // 有 token 則驗證
-    const secret = process.env.JWT_SECRET;
-    if (!secret) {
-      next();
+    // 有 token 則驗證；已登出撤銷或帳號停用時視為未登入
+    const payload = await verifyLoginToken(token);
+    req.user = payload;
+    req.isTemporary = payload.isTemp || false;
+  } catch (error) {
+    // 非認證錯誤（例如 DB 暫時不可用）不可默默把已登入用戶當成匿名
+    if (!(error instanceof UnauthorizedError)) {
+      next(error);
       return;
     }
-    const decoded = jwt.verify(token, secret);
-    if (typeof decoded === 'object' && decoded !== null && !isPurposeScopedToken(decoded)) {
-      req.user = decoded as UserJwtPayload;
-      req.isTemporary = (decoded as UserJwtPayload).isTemp || false;
-    }
-    next();
-  } catch (error) {
     // token 無效，直接繼續（不拋出錯誤）
-    next();
   }
+  next();
 };
 
 /**
@@ -152,7 +131,7 @@ export const requireRole = authorizeRoles;
  * @returns Express 中間件
  */
 export const authenticateWithOptions = (options: AuthMiddlewareOptions = {}): RequestHandler => {
-  return (req: Request, res: Response, next: NextFunction): void => {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const {
       required = true,
       allowTemp = true,
@@ -173,71 +152,53 @@ export const authenticateWithOptions = (options: AuthMiddlewareOptions = {}): Re
       }
     }
 
+    let payload: UserJwtPayload;
     try {
-      const secret = process.env.JWT_SECRET;
-      if (!secret) {
-        throw new Error('JWT secret not configured');
-      }
-
-      const decoded = jwt.verify(token, secret);
-
-      if (isPurposeScopedToken(decoded)) {
-        throw new jwt.JsonWebTokenError('purpose-scoped token is not a login token');
-      }
-
-      if (typeof decoded === 'object' && decoded !== null) {
-        const payload = decoded as UserJwtPayload;
-        req.user = payload;
-        req.isTemporary = payload.isTemp || false;
-
-        // 檢查是否允許臨時用戶
-        if (payload.isTemp && !allowTemp) {
-          next(new ForbiddenError('此操作需要正式用戶身份'));
-          return;
-        }
-
-        // 檢查角色權限
-        if (roles.length > 0) {
-          const userRoles = payload.roles || [];
-          const hasRequiredRole = roles.some(role => userRoles.includes(role));
-          if (!hasRequiredRole) {
-            next(new ForbiddenError('缺少必要的角色權限'));
-            return;
-          }
-        }
-
-        // 檢查具體權限
-        if (permissions.length > 0) {
-          const userPermissions = payload.permissions || [];
-          const hasAllPermissions = permissions.every(perm =>
-            userPermissions.includes(`${perm.resource}:${perm.action}`)
-          );
-          if (!hasAllPermissions) {
-            next(new ForbiddenError('缺少必要的操作權限'));
-            return;
-          }
-        }
-      }
-
-      next();
+      // 驗證簽章，並確認未登出撤銷、帳號仍啟用
+      payload = await verifyLoginToken(token);
     } catch (error) {
-      if (required) {
-        if (error instanceof jwt.TokenExpiredError) {
-          next(new UnauthorizedError('認證令牌已過期'));
-          return;
-        } else if (error instanceof jwt.JsonWebTokenError) {
-          next(new UnauthorizedError('無效的認證令牌'));
-          return;
-        } else {
-          next(new UnauthorizedError('認證失敗'));
-          return;
-        }
+      if (required || !(error instanceof UnauthorizedError)) {
+        // 非認證錯誤（例如 DB 暫時不可用）交給錯誤處理回 5xx，避免前端誤判為登出或默默當成匿名
+        next(error);
       } else {
-        // 非必需認證時忽略錯誤
+        // 非必需認證時忽略無效 token
         next();
+      }
+      return;
+    }
+
+    req.user = payload;
+    req.isTemporary = payload.isTemp || false;
+
+    // 檢查是否允許臨時用戶
+    if (payload.isTemp && !allowTemp) {
+      next(new ForbiddenError('此操作需要正式用戶身份'));
+      return;
+    }
+
+    // 檢查角色權限
+    if (roles.length > 0) {
+      const userRoles = payload.roles || [];
+      const hasRequiredRole = roles.some(role => userRoles.includes(role));
+      if (!hasRequiredRole) {
+        next(new ForbiddenError('缺少必要的角色權限'));
         return;
       }
     }
+
+    // 檢查具體權限
+    if (permissions.length > 0) {
+      const userPermissions = payload.permissions || [];
+      const hasAllPermissions = permissions.every(perm =>
+        userPermissions.includes(`${perm.resource}:${perm.action}`)
+      );
+      if (!hasAllPermissions) {
+        next(new ForbiddenError('缺少必要的操作權限'));
+        return;
+      }
+    }
+
+    next();
   };
 };
 

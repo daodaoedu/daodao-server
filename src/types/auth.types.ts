@@ -238,7 +238,6 @@ export interface GoogleOAuthConfig {
 export interface AuthService {
   generateToken(payload: JwtPayload): string;
   verifyToken(token: string): JwtVerifyResult;
-  refreshToken(token: string): string | null;
   hashPassword(password: string): Promise<string>;
   comparePassword(password: string, hash: string): Promise<boolean>;
 }
