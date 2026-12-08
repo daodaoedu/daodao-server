@@ -3,8 +3,10 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 
-// Infrastructure only: the production auth router, controllers, middleware and
-// admin status service run unchanged against an in-memory DB/Redis fixture.
+// Infrastructure only: the production auth router, controllers, middleware,
+// session state and admin status service run unchanged against an in-memory
+// DB/Redis fixture (tests/setup.ts stubs session state for other suites).
+jest.unmock('../../services/auth/session-validity.service');
 jest.mock('ioredis', () => ({ __esModule: true, default: class RedisStub {
   status = 'ready';
   on(): void { /* No external connection. */ }
@@ -65,7 +67,7 @@ function loginToken(device: string, claims: Record<string, unknown> = {}): strin
   });
 }
 
-const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+const bearer = (token: string): { Authorization: string } => ({ Authorization: `Bearer ${token}` });
 
 function redisUp(): void {
   redisMock.get.mockImplementation(async (key: string) => store.get(key) ?? null);

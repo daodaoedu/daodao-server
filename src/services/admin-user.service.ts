@@ -16,6 +16,7 @@ import type {
 } from '../types/admin-user.types';
 import type { LoginHistoryRecord, UserActivityStats, ActivityTimelineEvent } from '../types/user.types';
 import { NotFoundError, BadRequestError } from '../middleware/error.middleware';
+import { sessionValidityService } from './auth/session-validity.service';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -738,6 +739,9 @@ const toggleUserStatus = async (
       updated_at: true
     }
   });
+
+  // 立即覆寫登入狀態快取，停用後既有 token 馬上失效（不等快取 TTL）
+  await sessionValidityService.updateCachedUserStatus(userId, updated.is_active !== false);
 
   return {
     id: updated.external_id ?? '',
