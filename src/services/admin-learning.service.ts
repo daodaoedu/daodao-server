@@ -571,13 +571,11 @@ const issueCertificate = async (userId: number, templateId: number): Promise<Cer
 const bulkIssueCertificate = async (userIds: number[], templateId: number): Promise<{ issued: number }> => {
   if (userIds.length === 0) return { issued: 0 };
 
-  // Build a VALUES list for batch insert
-  const values = userIds.map((uid) => `(${uid}, ${templateId}, NOW(), 'valid')`).join(', ');
-  const issued = await prisma.$executeRawUnsafe(
-    `INSERT INTO certificates (user_id, template_id, issued_at, status)
-     VALUES ${values}
-     ON CONFLICT (user_id, template_id) DO NOTHING`
-  );
+  // userIds 以單一陣列 bind 參數傳入再 unnest，不把值拼進 SQL（daodaoedu/daodao-server#277）
+  const issued = await prisma.$executeRaw`
+    INSERT INTO certificates (user_id, template_id, issued_at, status)
+    SELECT unnest(${userIds}::int[]), ${templateId}, NOW(), 'valid'
+    ON CONFLICT (user_id, template_id) DO NOTHING`;
 
   return { issued };
 };
