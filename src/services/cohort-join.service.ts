@@ -217,30 +217,31 @@ const join = async (token: string, userId: number, consent: boolean, now = new D
     const who = user?.nickname ? `「${user.nickname}」` : '一位本期參與者';
     // 通知列表只顯示兩行：先講誰、哪一期、要做什麼；受邀信箱在名單上看得到
     const message = `${who}用個人邀請連結加入「${cohortName}」，但帳號信箱與受邀信箱不同，請到名單確認是否為本人。`;
-    // 名單與移除權限屬於組織成員（cohort-membership listEnrollments／remove），
-    // 本期帶領人 enrollment 也一併通知；同一人只通知一次
-    const organizationMembers = await prisma.organization_members.findMany({
-      where: { organization_id: target.cohort.program.organization_id },
-      select: { user_id: true }
-    });
-    const recipientIds = new Set<number>();
-    for (const row of [...coaches, ...organizationMembers]) {
-      if (row.user_id !== null) recipientIds.add(row.user_id);
+    // 名單與移除權限只屬於組織成員（cohort-membership listEnrollments／remove），
+    // 只通知開得了名單的人；通知失敗不影響已完成的加入（best-effort，標記已在交易內寫入）
+    try {
+      const organizationMembers = await prisma.organization_members.findMany({
+        where: { organization_id: target.cohort.program.organization_id },
+        select: { user_id: true }
+      });
+      const recipientIds = new Set(organizationMembers.map(member => member.user_id));
+      await Promise.all([...recipientIds].map(recipientId => notificationEventService.createEvent({
+        type: NOTIFICATION_TYPES.COHORT_INVITE_EMAIL_MISMATCH,
+        actorId: userId,
+        recipientId,
+        entityType: 'cohort',
+        entityId: result.cohortId,
+        payload: {
+          cohortName,
+          message,
+          url: `/lighthouse/programs/${target.cohort.program_id}/cohorts/${result.cohortId}/roster`,
+          enrollmentId: result.enrollmentId
+        },
+        priority: 'P1'
+      })));
+    } catch (error) {
+      console.error('CohortInviteEmailMismatch notification failed:', error);
     }
-    await Promise.all([...recipientIds].map(recipientId => notificationEventService.createEvent({
-      type: NOTIFICATION_TYPES.COHORT_INVITE_EMAIL_MISMATCH,
-      actorId: userId,
-      recipientId,
-      entityType: 'cohort',
-      entityId: result.cohortId,
-      payload: {
-        cohortName,
-        message,
-        url: `/lighthouse/programs/${target.cohort.program_id}/cohorts/${result.cohortId}/roster`,
-        enrollmentId: result.enrollmentId
-      },
-      priority: 'P1'
-    })));
   }
   // 聊天室系統訊息：成員加入（best-effort）
   try {

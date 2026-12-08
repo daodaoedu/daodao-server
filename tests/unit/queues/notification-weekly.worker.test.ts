@@ -398,6 +398,17 @@ describe('NotificationWeeklyWorker', () => {
   // 時間範圍
   // --------------------------------------------------------------------------
 
+  describe('只走站內的類型', () => {
+    it('帶領人訊息與邀請信箱不同提醒不納入週報查詢（daodao#619：信箱不同只發站內）', async () => {
+      prismaMock.notification_events.findMany.mockResolvedValue([]);
+
+      await capturedProcessor!(makeJob());
+
+      const where = prismaMock.notification_events.findMany.mock.calls[0]?.[0]?.where;
+      expect((where?.type as { notIn?: string[] } | undefined)?.notIn).toEqual(expect.arrayContaining(['CohortMessage', 'CohortInviteEmailMismatch']));
+    });
+  });
+
   describe('週時間範圍', () => {
     it('查詢 DB 時帶入 gte/lte，範圍約 7 天', async () => {
       prismaMock.notification_events.findMany.mockResolvedValue([]);
