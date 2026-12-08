@@ -517,15 +517,15 @@
             <!-- Sidebar -->
             <aside class="sidebar">
                 <div class="db-selector">
-                    <button class="db-button mongodb active" onclick="selectDatabase('mongo')">
+                    <button class="db-button mongodb active" data-db="mongo">
                         <span class="db-icon">🍃</span>
                         MongoDB
                     </button>
-                    <button class="db-button postgres" onclick="selectDatabase('postgres')">
+                    <button class="db-button postgres" data-db="postgres">
                         <span class="db-icon">🐘</span>
                         PostgreSQL
                     </button>
-                    <button class="db-button redis" onclick="selectDatabase('redis')">
+                    <button class="db-button redis" data-db="redis">
                         <span class="db-icon">⚡</span>
                         Redis
                     </button>
@@ -537,7 +537,6 @@
                         class="search-input" 
                         id="searchInput" 
                         placeholder="搜尋表格或欄位..."
-                        onkeyup="handleSearch()"
                     >
                 </div>
 
@@ -551,10 +550,10 @@
                 <div class="content-header">
                     <h2 class="content-title" id="contentTitle">MongoDB Collections</h2>
                     <div class="view-toggle">
-                        <button class="view-btn active" onclick="switchView('tables')">
+                        <button class="view-btn active" data-view="tables">
                             📋 Tables
                         </button>
-                        <button class="view-btn" onclick="switchView('charts')">
+                        <button class="view-btn" data-view="charts">
                             📊 Charts
                         </button>
                     </div>
@@ -612,7 +611,15 @@
         let charts = {};
 
         // Initialize
+        // 事件以 addEventListener 綁定，CSP script-src-attr 'none' 不允許 inline onclick（#337）
         document.addEventListener('DOMContentLoaded', () => {
+            document.querySelectorAll('.db-button[data-db]').forEach(btn => {
+                btn.addEventListener('click', () => selectDatabase(btn.dataset.db, btn));
+            });
+            document.querySelectorAll('.view-btn[data-view]').forEach(btn => {
+                btn.addEventListener('click', () => switchView(btn.dataset.view, btn));
+            });
+            document.getElementById('searchInput').addEventListener('keyup', handleSearch);
             fetchDatabaseInfo();
         });
 
@@ -634,14 +641,14 @@
         }
 
         // Database Selection
-        function selectDatabase(dbName) {
+        function selectDatabase(dbName, button) {
             currentDb = dbName;
-            
+
             // Update button states
             document.querySelectorAll('.db-button').forEach(btn => {
                 btn.classList.remove('active');
             });
-            event.target.closest('.db-button').classList.add('active');
+            button.classList.add('active');
             
             // Update content title
             const titles = {
@@ -778,14 +785,14 @@
         }
 
         // View Switching
-        function switchView(view) {
+        function switchView(view, button) {
             currentView = view;
-            
+
             // Update button states
             document.querySelectorAll('.view-btn').forEach(btn => {
                 btn.classList.remove('active');
             });
-            event.target.classList.add('active');
+            button.classList.add('active');
             
             if (view === 'tables') {
                 showTablesView();
