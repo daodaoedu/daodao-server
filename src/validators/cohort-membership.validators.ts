@@ -14,6 +14,8 @@ export const cohortEnrollmentRosterItemSchema = z.object({
   invitedAt: z.date(),
   joinedAt: z.date().nullable(),
   exitedAt: z.date().nullable()
-  , exportOptIn: z.boolean()
+  , exportOptIn: z.boolean(),
+  /** 以個人邀請連結加入且帳號信箱與受邀信箱不同的時間（daodao#619）；null 表示相符或非個人邀請加入 */
+  emailMismatchAt: z.date().nullable()
 });
 export const cohortEnrollmentRosterResponseSchema = z.array(cohortEnrollmentRosterItemSchema);

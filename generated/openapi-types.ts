@@ -20400,6 +20400,8 @@ export interface paths {
                                 /** Format: date-time */
                                 exitedAt: string | null;
                                 exportOptIn: boolean;
+                                /** Format: date-time */
+                                emailMismatchAt: string | null;
                             }[];
                             /**
                              * Format: date-time

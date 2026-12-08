@@ -4,6 +4,7 @@ const createEvent = jest.fn().mockResolvedValue(undefined);
 jest.mock('@/services/notification-event.service', () => ({ notificationEventService: { createEvent: (...args: unknown[]): unknown => createEvent(...args) } }));
 import { cohortMembershipService } from '@/services/cohort-membership.service';
 import { ConflictError } from '@/middleware/error.middleware';
+import { cohortEnrollmentRosterResponseSchema } from '@/validators/cohort-membership.validators';
 
 describe('cohortMembershipService.exit', () => {
   beforeEach(() => {
@@ -71,5 +72,18 @@ describe('cohortMembershipService.exit', () => {
       where: { cohort_id: 8 },
       orderBy: [{ status: 'asc' }, { invited_at: 'asc' }]
     }));
+  });
+
+  it('tells coaches which joined seats came from an invitation opened by an account with a different email (daodao#619)', async () => {
+    const mismatchAt = new Date('2026-07-21T03:00:00Z');
+    prismaMock.cohorts.findFirst.mockResolvedValue({ id: 8 } as never);
+    prismaMock.cohort_enrollments.findMany.mockResolvedValue([
+      { id: 2, email: 'invited@example.com', user_id: 77, role: 'member', status: 'joined', invited_at: new Date('2026-07-20'), joined_at: mismatchAt, exited_at: null, export_opt_in: false, email_mismatch_at: mismatchAt, user: { nickname: '小島' } },
+      { id: 4, email: 'match@example.com', user_id: 78, role: 'member', status: 'joined', invited_at: new Date('2026-07-20'), joined_at: mismatchAt, exited_at: null, export_opt_in: false, email_mismatch_at: null, user: { nickname: '海風' } }
+    ] as never);
+
+    const roster = cohortEnrollmentRosterResponseSchema.parse(await cohortMembershipService.listEnrollments(2, 8, 42));
+
+    expect(roster.map(item => [item.id, item.emailMismatchAt])).toEqual([[2, mismatchAt], [4, null]]);
   });
 });
