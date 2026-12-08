@@ -8,7 +8,7 @@ import { cohortJoinService } from '@/services/cohort-join.service';
 import { ConflictError } from '@/middleware/error.middleware';
 
 const token = '123e4567-e89b-12d3-a456-426614174000';
-const cohort = { id: 8, program_id: 3, display_name: '夏季期', start_date: new Date('2026-07-01'), end_date: new Date('2026-08-31'), join_deadline: null, capacity: 2, invite_message: '一起行動', status: 'published', join_paused: false, cohort_sessions: [], interaction_modes: [], fee_type: 'free', signup_method: 'island_form', program: { organization: { name: '島島', bio: '社群', external_link: 'https://example.com' } } };
+const cohort = { id: 8, program_id: 3, display_name: '夏季期', start_date: new Date('2026-07-01'), end_date: new Date('2026-08-31'), join_deadline: null, capacity: 2, invite_message: '一起行動', status: 'published', join_paused: false, cohort_sessions: [], interaction_modes: [], fee_type: 'free', signup_method: 'island_form', program: { organization_id: 5, organization: { name: '島島', bio: '社群', external_link: 'https://example.com' } } };
 
 describe('cohortJoinService', () => {
   beforeEach(() => {
@@ -91,7 +91,9 @@ describe('cohortJoinService', () => {
       prismaMock.users.findUnique.mockResolvedValue({ nickname: '小島', contacts: accountEmail === null ? null : { email: accountEmail } } as never);
       prismaMock.$queryRaw.mockResolvedValue([{ id: 8, capacity: 2 }] as never);
       prismaMock.cohort_enrollments.update.mockResolvedValue({ id: 99, cohort_id: 8, status: 'joined' } as never);
-      prismaMock.cohort_enrollments.findMany.mockResolvedValue([{ user_id: 77 }, { user_id: 78 }] as never);
+      // 本期帶領人（enrollment owner/assistant）與組織管理者都看得到名單、能移除；重複的人只通知一次
+      prismaMock.cohort_enrollments.findMany.mockResolvedValue([{ user_id: 77 }] as never);
+      prismaMock.organization_members.findMany.mockResolvedValue([{ user_id: 77 }, { user_id: 78 }] as never);
     };
     const mismatchEvents = () => createEvent.mock.calls.map(([event]) => event as Record<string, unknown>)
       .filter(event => event.type === 'CohortInviteEmailMismatch');
@@ -109,6 +111,7 @@ describe('cohortJoinService', () => {
       expect(prismaMock.cohort_enrollments.upsert).not.toHaveBeenCalled();
       const events = mismatchEvents();
       expect(events.map(event => event.recipientId)).toEqual([77, 78]);
+      expect(prismaMock.organization_members.findMany).toHaveBeenCalledWith({ where: { organization_id: 5 }, select: { user_id: true } });
       for (const event of events) {
         expect(event).toEqual(expect.objectContaining({ actorId: 42, entityType: 'cohort', entityId: 8, priority: 'P1' }));
         expect(event.payload).toEqual(expect.objectContaining({

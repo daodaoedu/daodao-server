@@ -39,7 +39,7 @@ const cohortSelect = {
     select: { id: true, session_date: true, start_time: true, end_time: true, position: true, recurrence_group_id: true, recurrence_rule: true },
     orderBy: { position: 'asc' as const }
   },
-  program: { select: { organization: { select: { name: true, bio: true, external_link: true } } } }
+  program: { select: { organization_id: true, organization: { select: { name: true, bio: true, external_link: true } } } }
 } as const;
 const day = (value: Date): string => value.toISOString().slice(0, 10);
 
@@ -217,10 +217,20 @@ const join = async (token: string, userId: number, consent: boolean, now = new D
     const who = user?.nickname ? `「${user.nickname}」` : '一位本期參與者';
     const invited = normalizeEmail(target.invitation?.email);
     const message = `${who}用寄給 ${invited} 的個人邀請連結加入了「${cohortName}」，但登入帳號的信箱不同。請到名單確認是否為本人，必要時可以移除。`;
-    await Promise.all(coaches.flatMap(coach => coach.user_id === null ? [] : [notificationEventService.createEvent({
+    // 名單與移除權限屬於組織成員（cohort-membership listEnrollments／remove），
+    // 本期帶領人 enrollment 也一併通知；同一人只通知一次
+    const organizationMembers = await prisma.organization_members.findMany({
+      where: { organization_id: target.cohort.program.organization_id },
+      select: { user_id: true }
+    });
+    const recipientIds = new Set<number>();
+    for (const row of [...coaches, ...organizationMembers]) {
+      if (row.user_id !== null) recipientIds.add(row.user_id);
+    }
+    await Promise.all([...recipientIds].map(recipientId => notificationEventService.createEvent({
       type: NOTIFICATION_TYPES.COHORT_INVITE_EMAIL_MISMATCH,
       actorId: userId,
-      recipientId: coach.user_id,
+      recipientId,
       entityType: 'cohort',
       entityId: result.cohortId,
       payload: {
@@ -230,7 +240,7 @@ const join = async (token: string, userId: number, consent: boolean, now = new D
         enrollmentId: result.enrollmentId
       },
       priority: 'P1'
-    })]));
+    })));
   }
   // 聊天室系統訊息：成員加入（best-effort）
   try {
