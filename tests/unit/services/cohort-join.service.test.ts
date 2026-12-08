@@ -118,7 +118,7 @@ describe('cohortJoinService', () => {
           cohortName: '夏季期',
           enrollmentId: 99,
           url: '/lighthouse/programs/3/cohorts/8/roster',
-          message: expect.stringContaining('invited@example.com')
+          message: '「小島」用個人邀請連結加入「夏季期」，但帳號信箱與受邀信箱不同，請到名單確認是否為本人。'
         }));
         expect(JSON.stringify(event.payload)).not.toContain('someone-else@example.com');
       }

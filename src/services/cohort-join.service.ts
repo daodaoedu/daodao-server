@@ -215,8 +215,8 @@ const join = async (token: string, userId: number, consent: boolean, now = new D
   if (emailMismatch) {
     const cohortName = target.cohort.display_name;
     const who = user?.nickname ? `「${user.nickname}」` : '一位本期參與者';
-    const invited = normalizeEmail(target.invitation?.email);
-    const message = `${who}用寄給 ${invited} 的個人邀請連結加入了「${cohortName}」，但登入帳號的信箱不同。請到名單確認是否為本人，必要時可以移除。`;
+    // 通知列表只顯示兩行：先講誰、哪一期、要做什麼；受邀信箱在名單上看得到
+    const message = `${who}用個人邀請連結加入「${cohortName}」，但帳號信箱與受邀信箱不同，請到名單確認是否為本人。`;
     // 名單與移除權限屬於組織成員（cohort-membership listEnrollments／remove），
     // 本期帶領人 enrollment 也一併通知；同一人只通知一次
     const organizationMembers = await prisma.organization_members.findMany({
