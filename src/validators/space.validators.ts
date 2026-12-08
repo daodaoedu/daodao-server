@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { apiSuccessResponseSchema } from './api-response.validators';
+import { HTTP_URL_MESSAGE, hasOnlyHttpScheme } from './url.validators';
 
 /** Space kinds surfaced on the space list; challenge/event_course are aggregated from cohort_enrollments. */
 export const SPACE_KINDS = ['personal', 'challenge', 'event_course'] as const;
@@ -37,7 +38,7 @@ export const createBlockSchema = z.object({
 
 const blockLinkInputSchema = z.object({
   name: z.string().max(200).default('').openapi({ description: '連結名稱', example: 'Google 文件' }),
-  url: z.string().max(2048).min(1).openapi({ description: '連結網址', example: 'https://docs.google.com/document/d/abc' }),
+  url: z.string().max(2048).min(1).refine(hasOnlyHttpScheme, { message: HTTP_URL_MESSAGE }).openapi({ description: '連結網址', example: 'https://docs.google.com/document/d/abc' }),
   isNameCustomized: z.boolean().default(false).openapi({ description: '發起人是否自訂過名稱（FR-8.6）', example: false }),
   practiceIds: z.array(uuidSchema).max(50).default([]).openapi({ description: '對應實踐的 UUID 多選（FR-8.8）', example: [] }),
 }).openapi('SpaceBlockLinkInput');
@@ -49,7 +50,7 @@ const blockEventInputSchema = z.object({
   startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '時間格式須為 HH:MM').nullable().optional().openapi({ description: '開始時間 HH:MM（選填）', example: '19:30' }),
   endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '時間格式須為 HH:MM').nullable().optional().openapi({ description: '結束時間 HH:MM（選填）', example: '21:00' }),
   location: z.string().max(200).nullable().optional().openapi({ description: '地點（選填）', example: '線上' }),
-  url: z.string().max(2048).nullable().optional().openapi({ description: '連結（選填）', example: 'https://meet.google.com/abc-defg-hij' }),
+  url: z.string().max(2048).refine(hasOnlyHttpScheme, { message: HTTP_URL_MESSAGE }).nullable().optional().openapi({ description: '連結（選填）', example: 'https://meet.google.com/abc-defg-hij' }),
 }).openapi('SpaceBlockEventInput');
 
 /**
