@@ -105,7 +105,6 @@ export function cleanupTempFile(filePath: string): void {
   try {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
-      console.log(`暫存檔案已刪除: ${filePath}`);
     }
   } catch (error) {
     console.error('清理暫存檔案失敗:', error);

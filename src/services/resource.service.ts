@@ -616,7 +616,6 @@ export async function createResource(data: Record<string, unknown>, userId: numb
         }
       }
     });
-    console.log(`創建資源完成 - resource.created_by=${resource.created_by}, 期望=${userId}`);
 
     // 處理標籤
     let tags: Array<{ id: number; name: string }> = [];
@@ -671,15 +670,7 @@ export async function createResource(data: Record<string, unknown>, userId: numb
 export async function updateResource(externalId: string, data: Record<string, unknown>, userId: number): Promise<ApiResponse<import('../types/resource.types').ResourceResponse | null>> {
   await prisma.$transaction(async (tx) => {
     // 轉換 external_id 為內部 id
-    console.log(`🔍 嘗試轉換 external_id: ${externalId}`);
-    let resourceId: number;
-    try {
-      resourceId = await externalToInternalId('resource', externalId);
-      console.log(`✅ 轉換成功，內部 id: ${resourceId}`);
-    } catch (error) {
-      console.log(`❌ 轉換失敗:`, error);
-      throw error;
-    }
+    const resourceId = await externalToInternalId('resource', externalId);
     
     // 檢查資源是否存在
     const existingResource = await tx.resources.findFirst({
