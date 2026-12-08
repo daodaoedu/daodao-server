@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { authenticateAny } from '../middleware/auth';
 import { requireAdmin } from '../middleware/permission.middleware';
 import { registry } from '../config/openapi-registry';
+import { Prisma } from '../../generated/prisma';
 import { prismaService } from '../services/database/prisma.service';
+import { quoteIdentifier } from '../utils/sql-identifier';
 import { redis as redisClient } from '../services/database/redis.service';
 
 const router = Router();
@@ -213,9 +215,9 @@ router.get('/', async (req: Request, res: Response) => {
         `;
         
         // 取得表格行數
-        const countResult = await prisma.$queryRawUnsafe<Array<{ count: number }>>(
-          `SELECT COUNT(*)::int as count FROM "${table.tablename}"`
-        );
+        // 表名是 identifier 無法 bind，依 PostgreSQL 規則雙寫引號再包起來（#276 同類）
+        const countResult = await prisma.$queryRaw<Array<{ count: number }>>`
+          SELECT COUNT(*)::int as count FROM ${Prisma.raw(quoteIdentifier(table.tablename))}`;
         
         postgresData[table.tablename] = {
           columns: columnResult,
