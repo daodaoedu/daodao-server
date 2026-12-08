@@ -91,36 +91,11 @@ export const verifyToken = (token: string): JwtVerifyResult => {
   }
 };
 
-/**
- * 刷新 Token
- * @param token - 現有的 token
- * @returns 新的 token 或錯誤信息
- */
-export const refreshToken = (token: string): string | null => {
-  const decoded = verifyToken(token);
-  if (decoded.error) {
-    return null;
-  }
-
-  // 移除 JWT 的默認字段，只保留 payload
-  const payload = { ...decoded };
-  delete payload.iat;
-  delete payload.exp;
-  delete payload.error;
-  
-  // 添加一個隨機值以確保新 token 與原 token 不同
-  const refreshPayload = {
-    ...payload,
-    refreshedAt: Date.now()
-  };
-  
-  return generateToken(refreshPayload as JwtPayload);
-};
+// 刷新 token 不在這裡複製舊 claims：auth.controller 的 refreshToken 會確認 session 有效並從 DB 重讀角色權限
 
 export const jwtService = {
   generateToken,
-  verifyToken,
-  refreshToken
+  verifyToken
 };
 
 export default jwtService;

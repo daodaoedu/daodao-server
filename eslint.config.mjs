@@ -25,6 +25,18 @@ export default tseslint.config(
     },
   },
   {
+    // Raw SQL 一律用 $queryRaw / $executeRaw tagged template 或 Prisma.sql，
+    // 值走 bind 參數；禁止把字串拼進 *Unsafe（daodaoedu/daodao-server#276、#277）
+    files: ['src/**/*.ts'],
+    ignores: ['src/**/__tests__/**'],
+    rules: {
+      'no-restricted-properties': ['error',
+        { property: '$queryRawUnsafe', message: '改用 $queryRaw tagged template 或 Prisma.sql，值以 bind 參數傳入（#276）' },
+        { property: '$executeRawUnsafe', message: '改用 $executeRaw tagged template 或 Prisma.sql，值以 bind 參數傳入（#277）' },
+      ],
+    },
+  },
+  {
     ignores: ['node_modules/', 'dist/', '**/*.js', 'generated/'],
   }
 );

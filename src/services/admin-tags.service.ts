@@ -267,13 +267,10 @@ const deleteTagRule = async (id: number): Promise<void> => {
  */
 const bulkAssignTag = async (input: BulkTagInput): Promise<{ affected: number }> => {
   if (input.action === 'add') {
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO user_tag_assignments (user_id, tag_id, assigned_by, assigned_at)
-       SELECT unnest($1::int[]), $2, 'manual', NOW()
-       ON CONFLICT (user_id, tag_id) DO NOTHING`,
-      input.userIds,
-      input.tagId,
-    );
+    await prisma.$executeRaw`
+      INSERT INTO user_tag_assignments (user_id, tag_id, assigned_by, assigned_at)
+      SELECT unnest(${input.userIds}::int[]), ${input.tagId}, 'manual', NOW()
+      ON CONFLICT (user_id, tag_id) DO NOTHING`;
   } else {
     await prisma.$executeRaw`
       DELETE FROM user_tag_assignments WHERE tag_id = ${input.tagId} AND user_id = ANY(${input.userIds}::int[])

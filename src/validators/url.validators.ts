@@ -28,6 +28,21 @@ export function isHttpUrl(value: string): boolean {
   return !!parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !!parsed.hostname;
 }
 
+/**
+ * 自由輸入的連結欄位：沒帶 scheme 的文字（例如 docs.google.com/...）照存，
+ * 帶了 scheme 就必須是 http(s)，擋 javascript:、data:、vbscript: 等。
+ * 先比照瀏覽器解析網址的方式去掉前後空白／控制字元、移除 tab 與換行，
+ * 避免 " java\tscript:" 這類寫法繞過檢查。
+ */
+export function hasOnlyHttpScheme(value: string): boolean {
+  const normalized = value
+    // eslint-disable-next-line no-control-regex
+    .replace(/^[\u0000- ]+|[\u0000- ]+$/g, '')
+    .replace(/[\t\n\r]/g, '');
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(normalized)) return true;
+  return isHttpUrl(normalized);
+}
+
 /** 影片網址必須是 https 且網域在 ALLOWED_VIDEO_HOSTS 內。 */
 export function isAllowedVideoUrl(value: string): boolean {
   if (!isHttpUrl(value)) return false;
