@@ -284,8 +284,7 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
     const revoked = await sessionValidityService.revokeToken(token);
     if (!revoked) {
       loggerService.error('Logout could not revoke token', {
-        event: 'auth_logout_revoke_failed',
-        userId: req.user?.id
+        event: 'auth_logout_revoke_failed'
       });
     }
   }

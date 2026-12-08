@@ -122,11 +122,21 @@ export const assertSessionActive = async (token: string, payload: UserJwtPayload
 
 /**
  * 登出時撤銷目前這個 token（其他裝置的 token 不受影響）。
- * @returns 是否成功寫入撤銷清單
+ * 只驗簽章、不查 session 狀態：已停用帳號或已撤銷的 token 也能登出。
+ * 簽章不符或已過期的 token 本來就無法使用，不寫入撤銷清單（避免偽造的 exp 塞入長效 key）。
+ * @returns 撤銷清單是否已涵蓋此 token（含不需撤銷的情況）
  */
 export const revokeToken = async (token: string): Promise<boolean> => {
-  const decoded = jwt.decode(token);
-  const exp = decoded && typeof decoded === 'object' && typeof decoded.exp === 'number' ? decoded.exp : undefined;
+  const secret = process.env.JWT_SECRET;
+  if (!secret) return false;
+
+  let decoded: string | jwt.JwtPayload;
+  try {
+    decoded = jwt.verify(token, secret);
+  } catch {
+    return true;
+  }
+  const exp = typeof decoded === 'object' && typeof decoded.exp === 'number' ? decoded.exp : undefined;
   const ttl = exp ? exp - Math.floor(Date.now() / 1000) : FALLBACK_REVOCATION_SECONDS;
   if (ttl <= 0) return true;
 

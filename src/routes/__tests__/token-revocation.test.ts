@@ -159,6 +159,16 @@ describe('deactivated accounts (server#199)', () => {
     expect(String(response.headers['set-cookie'])).toContain(`${getAuthCookieName()}=;`);
   });
 
+  it('logs out and revokes the token even when the account lookup fails', async () => {
+    const token = loginToken('web');
+    jest.mocked(prisma.users.findUnique).mockRejectedValue(new Error('database unavailable'));
+    const response = await request(app()).post('/api/v1/auth/logout').set(bearer(token));
+    expect(response.status).toBe(200);
+    expect(String(response.headers['set-cookie'])).toContain(`${getAuthCookieName()}=;`);
+
+    expect((await request(app()).get('/protected').set(bearer(token))).status).toBe(401);
+  });
+
   it('still blocks deactivated accounts and admits active ones when Redis is down', async () => {
     redisDown();
     expect((await request(app()).get('/protected').set(bearer(loginToken('web')))).status).toBe(200);

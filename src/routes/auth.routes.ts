@@ -8,9 +8,6 @@ import { z } from 'zod';
 import { registry } from '../config/openapi-registry';
 import { authController } from '../controllers/auth.controller';
 import {
-  optionalAuth
-} from '../middleware/auth';
-import {
   authenticateGoogle,
   authenticateGoogleCallback
 } from '../services/auth/oauth.service';
@@ -205,10 +202,9 @@ registry.registerPath({
 /**
  * POST /auth/logout
  * 用戶登出
- * 不要求 token 仍有效：已停用帳號或已撤銷的 token 也要能清掉 Cookie
+ * 不經 session 驗證：已停用帳號、已撤銷的 token 或 DB 暫時不可用時，仍要撤銷並清掉 Cookie
  */
 router.post('/logout',
-  optionalAuth,
   authController.logout
 );
 
