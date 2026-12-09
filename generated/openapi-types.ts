@@ -3617,6 +3617,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 建立 admin UI session（httpOnly Cookie）
+         * @description 以 f2e 登入 Cookie 或 Bearer token 換發 admin 專屬 session。成功時設定 __Host-daodao_admin_session（httpOnly、Secure、SameSite=Strict、host-only）與 __Host-daodao_admin_csrf（可讀，供 X-CSRF-Token）。Cookie 請求必須來自 admin 來源（Origin allowlist）。非管理員回 403。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description 已設定 admin session Cookie */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdminSessionResponse"];
+                    };
+                };
+                401: components["responses"]["UnauthorizedError"];
+                403: components["responses"]["ForbiddenError"];
+                500: components["responses"]["InternalServerError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 登出 admin UI session
+         * @description 撤銷 admin session token 並清除 admin session／CSRF Cookie；不影響 f2e 登入（另呼叫 /api/v1/auth/logout）。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description 已清除 admin Cookie */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdminSessionLogoutResponse"];
+                    };
+                };
+                403: components["responses"]["ForbiddenError"];
+                500: components["responses"]["InternalServerError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/surveys": {
         parameters: {
             query?: never;
@@ -56834,6 +56917,23 @@ export interface components {
              * @example 20
              */
             limit: number;
+        };
+        AdminSessionResponse: {
+            /** @enum {boolean} */
+            success: true;
+            data: {
+                /** @enum {boolean} */
+                established: true;
+            };
+            timestamp: string;
+        };
+        AdminSessionLogoutResponse: {
+            /** @enum {boolean} */
+            success: true;
+            data: {
+                message: string;
+            };
+            timestamp: string;
         };
         ManagedSurveyResponse: {
             id: number;
