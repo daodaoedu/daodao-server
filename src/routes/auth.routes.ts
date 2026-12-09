@@ -377,7 +377,7 @@ registry.registerPath({
   path: '/api/v1/auth/verify-email',
   tags: ['Authentication'],
   summary: '驗證電子郵件',
-  description: '使用驗證令牌驗證用戶的電子郵件地址',
+  description: '前端驗證頁從驗證信連結的 fragment（#token=）讀出 token 後呼叫。只需 token；data.status 為 verified 或 already_verified。無效或過期 token 回 400。',
   request: {
     body: {
       content: {
@@ -419,8 +419,9 @@ registry.registerPath({
   method: 'get',
   path: '/api/v1/auth/verify-email',
   tags: ['Authentication'],
-  summary: '驗證電子郵件（連結點擊）',
-  description: '用於郵件中的點擊連結驗證，驗證後重定向到前端頁面',
+  summary: '驗證電子郵件（舊版連結，相容用）',
+  description: '只供 daodao-server#205 前寄出的驗證信連結使用（token 在 query string）；新驗證信改用前端頁 #token= 搭配 POST。驗證 token 24 小時到期，部署後 24 小時即無有效舊連結。',
+  deprecated: true,
   request: {
     query: z.object({
       token: z.string().openapi({

@@ -316,7 +316,8 @@ describe('User Service', () => {
 
       expect(mockEmailService.sendVerificationEmail).toHaveBeenCalledWith(
         newUser.contacts.email,
-        expect.stringContaining('/api/v1/auth/verify-email?token='),
+        // token 只放在前端頁的 fragment，不進 query string（daodao-server#205）
+        expect.stringMatching(/\/auth\/verify-email#token=[^&?]+$/),
         expect.any(String),
         expect.any(Number)
       );
@@ -342,7 +343,9 @@ describe('User Service', () => {
       else process.env.BACKEND_URL = originalBackendUrl;
 
       const link = mockEmailService.sendVerificationEmail.mock.calls[0][1] as string;
-      const emailedToken = new URL(link).searchParams.get('token') as string;
+      const emailedUrl = new URL(link);
+      expect(emailedUrl.search).toBe('');
+      const emailedToken = new URLSearchParams(emailedUrl.hash.slice(1)).get('token') as string;
       expect(emailedToken).not.toBe(result.data?.token);
       expect(verifyEmailVerificationToken(emailedToken)).toEqual({
         ok: true,

@@ -230,18 +230,18 @@ export const verifyEmailValidator = z.object({
     .max(254, '電子郵件長度不能超過 254 個字符')
     .trim()
     .toLowerCase()
+    .optional()
     .openapi({
-      description: '要驗證的電子郵件地址',
+      description: '已不需要（token 已綁定用戶）；舊呼叫端帶了也會忽略',
       example: 'verify@example.com',
       examples: ['verify@example.com', 'user@company.com', 'newuser@gmail.com'],
       format: 'email',
       maxLength: 254
     })
 }).openapi('VerifyEmailRequest', {
-  description: '電子郵件驗證請求資料',
+  description: '電子郵件驗證請求資料（驗證信連結 #token= 的 token）',
   example: {
-    token: 'verify_token_123456789',
-    email: 'user@example.com'
+    token: 'verify_token_123456789'
   }
 });
 
@@ -791,6 +791,10 @@ export const verifyEmailResponseSchema = apiSuccessResponseSchema(
     message: z.string().openapi({
       description: "驗證結果訊息",
       example: "郵件驗證成功"
+    }),
+    status: z.enum(['verified', 'already_verified']).optional().openapi({
+      description: "verified：這次完成驗證；already_verified：之前已驗證（重開連結不算錯誤）",
+      example: "verified"
     })
   })
 ).openapi('VerifyEmailResponse', {
@@ -798,7 +802,8 @@ export const verifyEmailResponseSchema = apiSuccessResponseSchema(
   example: {
     success: true,
     data: {
-      message: "郵件驗證成功"
+      message: "郵件驗證成功",
+      status: "verified"
     },
     timestamp: "2024-01-15T10:30:00.000Z"
   }
