@@ -9,6 +9,7 @@ import { cohortJoinService } from '../cohort-join.service';
 import { cohortMembershipService } from '../cohort-membership.service';
 import { notificationEventService } from '../notification-event.service';
 import { ConflictError } from '../../middleware/error.middleware';
+import { NOTIFICATION_TYPES } from '../../constants/notification-type';
 
 jest.mock('../notification-event.service', () => ({
   notificationEventService: { createEvent: jest.fn().mockResolvedValue(undefined) },
@@ -150,7 +151,14 @@ describe('#549 concurrent join and administrator removal with PostgreSQL', () =>
         visiblePracticeCount: await prisma.practices.count({ where: { user_id: f.userId, deleted_at: null } }),
       }).toEqual({ retainedRow: { cohortId: null, deletedAt: now }, visiblePracticeCount: 0 });
       expect(removalResult).toEqual({ userId: f.userId, detachedPracticeCount: 1 });
-      expect(notificationEventService.createEvent).toHaveBeenCalledTimes(1);
+      // The fixture invitation email never matches the joining account, so the join
+      // also notifies the organization owner (daodao#619); removal still notifies once.
+      const events = jest.mocked(notificationEventService.createEvent).mock.calls
+        .map(([event]) => ({ type: event.type, recipientId: event.recipientId }));
+      expect(events.filter(event => event.type === NOTIFICATION_TYPES.COHORT_MEMBER_REMOVED))
+        .toEqual([{ type: NOTIFICATION_TYPES.COHORT_MEMBER_REMOVED, recipientId: f.userId }]);
+      expect(events.filter(event => event.type === NOTIFICATION_TYPES.COHORT_INVITE_EMAIL_MISMATCH))
+        .toEqual([{ type: NOTIFICATION_TYPES.COHORT_INVITE_EMAIL_MISMATCH, recipientId: f.actorId }]);
     } finally { await drain(f, name, 'practices', pending); }
   }, 20_000);
 

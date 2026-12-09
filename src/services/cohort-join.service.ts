@@ -9,10 +9,15 @@ import { appendSystemMessage } from './chat-room.service';
 import { CHAT_SYSTEM_EVENTS } from '../constants/chat';
 import { recordCohortActivationJoin } from './cohort-activation-evidence.service';
 import { getCohortUnavailableReasons } from '../domain/cohort.rules';
+import { enqueueEmail } from '../queues/email.queue';
+import { isSkipped, resolveTemplate } from './email/template-resolver.service';
+import { cohortInviteClaimedDescriptor } from './email/template-descriptors';
+import { loggerService } from './logging/logger.service';
 
 const visibilityNotice = '加入後，你的本期打卡內容將對教練與同期學員可見。';
 const cohortSelect = {
   id: true,
+  program_id: true,
   display_name: true,
   start_date: true,
   end_date: true,
@@ -38,7 +43,7 @@ const cohortSelect = {
     select: { id: true, session_date: true, start_time: true, end_time: true, position: true, recurrence_group_id: true, recurrence_rule: true },
     orderBy: { position: 'asc' as const }
   },
-  program: { select: { organization: { select: { name: true, bio: true, external_link: true } } } }
+  program: { select: { organization_id: true, organization: { select: { name: true, bio: true, external_link: true } } } }
 } as const;
 const day = (value: Date): string => value.toISOString().slice(0, 10);
 
@@ -64,13 +69,29 @@ const resolveJoinTarget = async (token: string) => {
 
   const invitation = await prisma.cohort_enrollments.findUnique({
     where: { invite_token: token },
-    select: { id: true, user_id: true, status: true, cohort: { select: cohortSelect } }
+    select: { id: true, user_id: true, status: true, email: true, cohort: { select: cohortSelect } }
   });
   if (!invitation) throw new NotFoundError('邀請連結不存在或已失效');
   return {
     cohort: invitation.cohort,
-    invitation: { id: invitation.id, userId: invitation.user_id, status: invitation.status }
+    invitation: { id: invitation.id, userId: invitation.user_id, status: invitation.status, email: invitation.email }
   };
+};
+
+const normalizeEmail = (value: string | null | undefined): string | null => {
+  const trimmed = value?.trim().toLowerCase();
+  return trimmed ? trimmed : null;
+};
+
+/**
+ * 決策 #5 軟比對（daodao#619）：個人邀請仍以 invite_token 綁定身分，信箱不同照樣加入，
+ * 只回報是否需要讓團主確認。受邀信箱為空（不指定信箱的名額）不比對；
+ * 帳號沒有信箱時無法確認是本人，視為不同。
+ */
+const isInvitationEmailMismatch = (invitedEmail: string | null, accountEmail: string | null): boolean => {
+  const invited = normalizeEmail(invitedEmail);
+  if (invited === null) return false;
+  return invited !== normalizeEmail(accountEmail);
 };
 
 const getJoinInfoForTarget = async (target: Awaited<ReturnType<typeof resolveJoinTarget>>, now: Date) => {
@@ -120,12 +141,14 @@ const join = async (token: string, userId: number, consent: boolean, now = new D
     const messages = { not_published: '此場次尚未發布', expired: '邀請連結已過期', full: '此場次已額滿', paused: '此場次目前已暫停加入，請透過邀請信加入' } as const;
     throw new ConflictError(messages[info.unavailableReason!]);
   }
+  const user = await prisma.users.findUnique({ where: { id: userId }, select: { nickname: true, contacts: { select: { email: true } } } });
+  const accountEmail = normalizeEmail(user?.contacts?.email);
   let email: string | undefined;
   if (!target.invitation) {
-    const user = await prisma.users.findUnique({ where: { id: userId }, select: { contacts: { select: { email: true } } } });
-    email = user?.contacts?.email?.trim().toLowerCase();
-    if (!email) throw new BadRequestError('帳號缺少可用 email，無法加入');
+    if (!accountEmail) throw new BadRequestError('帳號缺少可用 email，無法加入');
+    email = accountEmail;
   }
+  const emailMismatch = target.invitation !== null && isInvitationEmailMismatch(target.invitation.email, accountEmail);
 
   const result = await prisma.$transaction(async tx => {
     const [cohort] = await tx.$queryRaw<Array<{ id: number; capacity: number | null }>>`
@@ -162,13 +185,14 @@ const join = async (token: string, userId: number, consent: boolean, now = new D
     const enrollment = target.invitation
       ? await tx.cohort_enrollments.update({
         where: { id: target.invitation.id },
-        data: { user_id: userId, status: 'joined', joined_at: now, exited_at: null },
+        data: { user_id: userId, status: 'joined', joined_at: now, exited_at: null, email_mismatch_at: emailMismatch ? now : null },
         select: { id: true, cohort_id: true, status: true }
       })
       : await tx.cohort_enrollments.upsert({
         where: { cohort_id_email: { cohort_id: cohort.id, email: email! } },
         create: { cohort_id: cohort.id, email: email!, user_id: userId, status: 'joined', role: 'member', joined_at: now },
-        update: { user_id: userId, status: 'joined', joined_at: now, exited_at: null },
+        // 公開連結以帳號信箱為 key，信箱必然相符；清掉同一筆先前以邀請連結留下的標記
+        update: { user_id: userId, status: 'joined', joined_at: now, exited_at: null, email_mismatch_at: null },
         select: { id: true, cohort_id: true, status: true }
       });
     await ensureCohortDrafts(tx, cohort.id, userId);
@@ -192,9 +216,58 @@ const join = async (token: string, userId: number, consent: boolean, now = new D
     payload: { message: '有一位學員加入了本期。', enrollmentId: result.enrollmentId },
     priority: 'P1'
   })]));
+  if (emailMismatch) {
+    const cohortName = target.cohort.display_name;
+    const who = user?.nickname ? `「${user.nickname}」` : '一位本期參與者';
+    // 通知列表只顯示兩行：先講誰、哪一期、要做什麼；受邀信箱在名單上看得到
+    const message = `${who}用個人邀請連結加入「${cohortName}」，但帳號信箱與受邀信箱不同，請到名單確認是否為本人。`;
+    // 名單與移除權限只屬於組織成員（cohort-membership listEnrollments／remove），
+    // 只通知開得了名單的人；通知失敗不影響已完成的加入（best-effort，標記已在交易內寫入）
+    try {
+      const organizationMembers = await prisma.organization_members.findMany({
+        where: { organization_id: target.cohort.program.organization_id },
+        select: { user_id: true }
+      });
+      const recipientIds = new Set(organizationMembers.map(member => member.user_id));
+      await Promise.all([...recipientIds].map(recipientId => notificationEventService.createEvent({
+        type: NOTIFICATION_TYPES.COHORT_INVITE_EMAIL_MISMATCH,
+        actorId: userId,
+        recipientId,
+        entityType: 'cohort',
+        entityId: result.cohortId,
+        payload: {
+          cohortName,
+          message,
+          url: `/lighthouse/programs/${target.cohort.program_id}/cohorts/${result.cohortId}/roster`,
+          enrollmentId: result.enrollmentId
+        },
+        priority: 'P1'
+      })));
+    } catch (error) {
+      console.error('CohortInviteEmailMismatch notification failed:', error);
+    }
+    // 通知受邀信箱：名額被別的帳號用掉了。只在 invited→joined 這一次轉換寄（重試不會再進來），
+    // 交給郵件佇列非同步寄送；後台停用模板就不寄，任何失敗都不影響已完成的加入
+    const invitedEmail = target.invitation?.email?.trim();
+    if (invitedEmail) {
+      try {
+        const resolved = await resolveTemplate(cohortInviteClaimedDescriptor, {
+          organizationName: target.cohort.program.organization.name,
+          cohortName,
+          joinerName: user?.nickname ?? '未設定暱稱的帳號'
+        });
+        if (isSkipped(resolved)) {
+          loggerService.info('cohort-invite-claimed 模板已停用，不寄通知信', { enrollmentId: result.enrollmentId });
+        } else {
+          await enqueueEmail({ to: invitedEmail, subject: resolved.subject, html: resolved.html, emailType: 'cohort_invite_claimed', priority: 'P1' });
+        }
+      } catch (error) {
+        console.error('cohort-invite-claimed email failed:', error);
+      }
+    }
+  }
   // 聊天室系統訊息：成員加入（best-effort）
   try {
-    const user = await prisma.users.findUnique({ where: { id: userId }, select: { nickname: true } });
     await appendSystemMessage(result.cohortId, CHAT_SYSTEM_EVENTS.MEMBER_JOINED, { id: userId, nickname: user?.nickname ?? null });
   } catch (error) {
     console.error('appendSystemMessage (member_joined) failed:', error);

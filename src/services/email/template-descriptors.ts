@@ -23,6 +23,11 @@ import {
 } from './reaction-notification-template';
 import { generateWishLinkedEmail, type WishLinkedEmailData } from './wish-linked-template';
 import {
+  COHORT_INVITE_CLAIMED_TITLE,
+  generateCohortInviteClaimedEmail,
+  type CohortInviteClaimedEmailData,
+} from './cohort-invite-claimed-template';
+import {
   generatePracticeCreatedEmailContent,
   generateFirstCheckInEmailContent,
   generateWeeklySummaryEmailContent,
@@ -61,6 +66,8 @@ export const EMAIL_TEMPLATE_SLUGS = {
   PRACTICE_WEEKLY_PE06: 'practice-weekly-pe06',
   PRACTICE_FINAL_PE07: 'practice-final-pe07',
   PRACTICE_FINAL_PE08: 'practice-final-pe08',
+  /** daodao-storage migration 114 新增 */
+  COHORT_INVITE_CLAIMED: 'cohort-invite-claimed',
 } as const;
 
 export type EmailTemplateSlug =
@@ -164,6 +171,20 @@ export const reactionNotificationDescriptor: TemplateDescriptor<ReactionNotifica
   }),
   unsubscribeUrl: data => data.unsubscribeUrl || defaultUnsubscribeUrl(),
   fallback: data => generateReactionNotificationEmail(data),
+};
+
+// ── 燈塔：個人邀請被其他帳號使用（daodao#619） ─────────────────────────────
+
+/** 交易型安全通知：收件人是受邀信箱（不一定是會員），不附退訂連結 */
+export const cohortInviteClaimedDescriptor: TemplateDescriptor<CohortInviteClaimedEmailData> = {
+  slug: EMAIL_TEMPLATE_SLUGS.COHORT_INVITE_CLAIMED,
+  title: COHORT_INVITE_CLAIMED_TITLE,
+  flatten: data => ({
+    organizationName: str(data.organizationName),
+    cohortName: str(data.cohortName),
+    joinerName: str(data.joinerName),
+  }),
+  fallback: data => generateCohortInviteClaimedEmail(data),
 };
 
 // ── 主題實踐 PE01–PE08 ──────────────────────────────────────────────────────

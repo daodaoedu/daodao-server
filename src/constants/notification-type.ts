@@ -47,6 +47,8 @@ export const NOTIFICATION_TYPES = {
   // 燈塔 cohort
   COHORT_INVITATION:    'CohortInvitation',
   COHORT_JOINED:        'CohortJoined',
+  // 個人邀請連結加入但帳號信箱與受邀信箱不同，通知團主／助教確認（daodao#619，僅站內）
+  COHORT_INVITE_EMAIL_MISMATCH: 'CohortInviteEmailMismatch',
   COHORT_MEMBER_REMOVED: 'CohortMemberRemoved',
   COHORT_WEEKLY_DIGEST: 'CohortWeeklyDigest',
   COHORT_MESSAGE:       'CohortMessage',

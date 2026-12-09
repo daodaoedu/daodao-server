@@ -89,7 +89,7 @@ const listEnrollments = async (programId: number, cohortId: number, actorId: num
   if (!cohort) throw new ForbiddenError('無權限查看此期名單');
   const rows = await prisma.cohort_enrollments.findMany({
     where: { cohort_id: cohortId },
-    select: { id: true, email: true, user_id: true, role: true, status: true, invited_at: true, joined_at: true, exited_at: true, export_opt_in: true, user: { select: { nickname: true } } },
+    select: { id: true, email: true, user_id: true, role: true, status: true, invited_at: true, joined_at: true, exited_at: true, export_opt_in: true, email_mismatch_at: true, user: { select: { nickname: true } } },
     orderBy: [{ status: 'asc' }, { invited_at: 'asc' }]
   });
   return rows.map(row => ({
@@ -102,7 +102,8 @@ const listEnrollments = async (programId: number, cohortId: number, actorId: num
     invitedAt: row.invited_at,
     joinedAt: row.joined_at,
     exitedAt: row.exited_at
-    , exportOptIn: row.export_opt_in
+    , exportOptIn: row.export_opt_in,
+    emailMismatchAt: row.email_mismatch_at
   }));
 };
 export const cohortMembershipService = { exit, remove, listLearners, listEnrollments };
