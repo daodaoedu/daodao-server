@@ -42,7 +42,7 @@ jest.mock('@/services/auth/permission.service', () => {
 const TARGET_UUID = '550e8400-e29b-41d4-a716-446655440099';
 const TARGET_ID = 99;
 const UNKNOWN_UUID = '550e8400-e29b-41d4-a716-446655440000';
-const url = (userId: string) => `/api/v1/admin/users/${userId}/persona`;
+const url = (userId: string): string => `/api/v1/admin/users/${userId}/persona`;
 
 const answeredRow = {
   id: 1,
@@ -72,7 +72,7 @@ beforeEach(() => {
   prismaMock.$queryRaw.mockResolvedValue([answeredRow] as never);
 });
 
-const as = (id: number) => `Bearer ${createAuthToken({ id, email: `user${id}@test.com` })}`;
+const as = (id: number): string => `Bearer ${createAuthToken({ id, email: `user${id}@test.com` })}`;
 
 describe('GET /api/v1/admin/users/:userId/persona', () => {
   it('未登入 → 401，不回人物誌', async () => {
