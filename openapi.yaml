@@ -13991,6 +13991,84 @@ components:
           meta:
             cacheHit: true
             processingTime: 23.1
+    AdminUserPersonaResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
+          description: Indicates successful API response
+        data:
+          $ref: '#/components/schemas/PersonaProfileMeData'
+        timestamp:
+          type: string
+          format: date-time
+          description: ISO 8601 timestamp of the response
+        meta:
+          type: object
+          properties:
+            searchQuery:
+              type: string
+              description: Search query used for filtering results
+            searchTime:
+              type: number
+              minimum: 0
+              description: Time taken to execute the search query in milliseconds
+            filters:
+              type: object
+              additionalProperties:
+                nullable: true
+              description: Applied filters for the request
+            categoryCounts:
+              type: object
+              additionalProperties:
+                type: integer
+                minimum: 0
+              description: Count of items per category
+            aggregateData:
+              type: object
+              additionalProperties:
+                nullable: true
+              description: Aggregated statistical data
+            requestId:
+              type: string
+              description: Unique identifier for request tracking
+            cacheHit:
+              type: boolean
+              description: Whether the response was served from cache
+            processingTime:
+              type: number
+              minimum: 0
+              description: Total processing time in milliseconds
+          additionalProperties:
+            nullable: true
+          description: Optional metadata about the response
+          examples: *ref_41
+      required:
+        - success
+        - data
+        - timestamp
+      description: Standard success response format
+      examples:
+        - success: true
+          data:
+            id: 123
+            _id: 550e8400-e29b-41d4-a716-446655440000
+            name: JavaScript 基礎教程
+            description: 從零開始學習 JavaScript 程式設計
+            status: published
+          timestamp: '2024-01-15T10:30:00.000Z'
+        - success: true
+          data:
+            userId: 456
+            username: john_doe
+            email: john@example.com
+            role: student
+          timestamp: '2024-01-15T10:30:00.000Z'
+          meta:
+            cacheHit: true
+            processingTime: 23.1
     UpdateUserStatusResponse:
       type: object
       properties:
@@ -24925,6 +25003,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AdminActivityStatsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/admin/users/{userId}/persona:
+    get:
+      tags:
+        - Admin - User Management
+      summary: 取得使用者學習人物誌
+      description: 取得指定使用者已作答的人物誌題目與答案，供後台使用者詳情檢視。不含檢視者自己的鎖定狀態。需要管理員權限。
+      security:
+        - bearerAuth: []
+      parameters:
+        - schema:
+            type: string
+            description: 用戶內部 ID（數字）或外部 ID（UUID）
+            example: '123'
+          required: true
+          description: 用戶內部 ID（數字）或外部 ID（UUID）
+          name: userId
+          in: path
+        - schema:
+            type: string
+            enum:
+              - zh-TW
+              - en
+            default: zh-TW
+            description: 題目語系（預設 zh-TW）
+            example: zh-TW
+          required: false
+          description: 題目語系（預設 zh-TW）
+          name: locale
+          in: query
+      responses:
+        '200':
+          description: 成功取得人物誌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserPersonaResponse'
         '401':
           $ref: '#/components/responses/UnauthorizedError'
         '403':
