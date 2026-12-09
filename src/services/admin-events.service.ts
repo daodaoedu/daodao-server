@@ -3,6 +3,7 @@
  * 提供活動 CRUD、報名管理、範本、錄影、提醒功能
  */
 
+import { Prisma } from '../../generated/prisma';
 import { prisma } from './database/prisma.service';
 import type {
   AdminEvent,
@@ -18,13 +19,14 @@ import type {
  * @param filter - 篩選條件（可選）
  */
 const listEvents = async (filter?: { status?: 'upcoming' | 'past' }): Promise<AdminEvent[]> => {
+  // SQL 片段只由 Prisma.sql 組合，避免把字串拼進 raw SQL（daodaoedu/daodao-server#276）
   const statusCondition = filter?.status === 'upcoming'
-    ? 'AND e.start_at > NOW()'
+    ? Prisma.sql`AND e.start_at > NOW()`
     : filter?.status === 'past'
-      ? 'AND e.start_at <= NOW()'
-      : '';
+      ? Prisma.sql`AND e.start_at <= NOW()`
+      : Prisma.empty;
 
-  const rows = await prisma.$queryRawUnsafe<Array<{
+  const rows = await prisma.$queryRaw<Array<{
     id: number;
     title: string;
     description: string;
@@ -36,8 +38,7 @@ const listEvents = async (filter?: { status?: 'upcoming' | 'past' }): Promise<Ad
     rsvp_count: bigint;
     waitlist_count: bigint;
     attended_count: bigint;
-  }>>(
-    `SELECT
+  }>>`SELECT
       e.id,
       e.title,
       e.description,
@@ -53,8 +54,7 @@ const listEvents = async (filter?: { status?: 'upcoming' | 'past' }): Promise<Ad
     LEFT JOIN event_rsvps er ON er.event_id = e.id
     WHERE 1=1 ${statusCondition}
     GROUP BY e.id
-    ORDER BY e.start_at DESC`
-  );
+    ORDER BY e.start_at DESC`;
 
   return rows.map((r) => ({
     id: r.id,
@@ -358,23 +358,19 @@ const generateFromTemplate = async (templateId: number): Promise<AdminEvent> => 
   };
   const interval = intervalMap[template.frequency] ?? '7 days';
 
-  // Create a new event from the template
-  const [inserted] = await prisma.$queryRawUnsafe<Array<{ id: number }>>(
-    `INSERT INTO admin_events (title, description, start_at, end_at, location, max_capacity, is_recurring)
-     VALUES ($1, '', NOW() + INTERVAL '${interval}', NOW() + INTERVAL '${interval}' + INTERVAL '1 hour', '', 0, true)
-     RETURNING id`,
-    template.name
-  );
+  // Create a new event from the template（interval 以 bind 參數傳入，不拼進 SQL，#276）
+  const [inserted] = await prisma.$queryRaw<Array<{ id: number }>>`
+    INSERT INTO admin_events (title, description, start_at, end_at, location, max_capacity, is_recurring)
+    VALUES (${template.name}, '', NOW() + ${interval}::interval, NOW() + ${interval}::interval + INTERVAL '1 hour', '', 0, true)
+    RETURNING id`;
 
   // Update template generated_count and next_occurrence
-  await prisma.$queryRawUnsafe(
-    `UPDATE event_templates
-     SET generated_count = generated_count + 1,
-         next_occurrence = NOW() + INTERVAL '${interval}',
-         updated_at = NOW()
-     WHERE id = $1`,
-    templateId
-  );
+  await prisma.$queryRaw`
+    UPDATE event_templates
+    SET generated_count = generated_count + 1,
+        next_occurrence = NOW() + ${interval}::interval,
+        updated_at = NOW()
+    WHERE id = ${templateId}`;
 
   const [row] = await prisma.$queryRaw<Array<{
     id: number;

@@ -100,7 +100,6 @@ export const getResourceById = asyncHandler(async (req: Request, res: Response) 
 export const createResource = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user?.id;
   if (!userId) throw new UnauthorizedError('必須登入才能執行此操作');
-  console.log(`創建資源: userId=${userId}, req.user=${JSON.stringify(req.user)}`);
 
   // 驗證請求數據
   const validatedData = validateCreateResource(req.body);
@@ -118,30 +117,20 @@ export const createResource = asyncHandler(async (req: Request, res: Response) =
  * PATCH /resources/:resourceId
  */
 export const updateResource = asyncHandler(async (req: Request, res: Response) => {
-  console.log('🚀 updateResource called');
-  console.log('Request params:', req.params);
-  console.log('Request body:', req.body);
-  
   const { resourceId } = req.params;  // 使用路由中定義的參數名稱
-  console.log('Resource ID:', resourceId);
 
   const userId = req.user?.id;
   if (!userId) throw new UnauthorizedError('必須登入才能執行此操作');
-  console.log('User ID:', userId);
 
   // 驗證請求數據
-  console.log('Validating request data...');
   const validatedData = validateUpdateResource(req.body);
-  console.log('Validated data:', validatedData);
 
   // 更新資源
-  console.log('Calling resource service...');
   const resource = await resourceService.updateResource(
     resourceId, // 使用正確的參數名稱
     validatedData,
     userId
   );
-  console.log('Resource service completed');
 
   // 驗證並回傳回應
   const validatedResource = validateUpdateResourceResponse(resource);

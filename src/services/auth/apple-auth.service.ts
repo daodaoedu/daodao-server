@@ -160,6 +160,12 @@ export const verifyAppleIdToken = async (
       throw new UnauthorizedError('無效的 Apple ID Token: audience 不匹配');
     }
 
+    // token 綁了 nonce，呼叫端卻沒附上 → 可能是被攔截的 token 被重放，拒絕（#306）。
+    // 有附 nonce 時由 apple-signin-auth 比對是否相符。
+    if (payload.nonce && !nonce) {
+      throw new UnauthorizedError('無效的 Apple ID Token: 缺少 nonce');
+    }
+
     return payload;
   } catch (error) {
     if (error instanceof UnauthorizedError || error instanceof BadRequestError) {
@@ -188,13 +194,18 @@ export const handleAppleSignIn = async (
   // 1. 驗證 Apple ID Token
   const applePayload = await verifyAppleIdToken(idToken, nonce);
   const appleId = applePayload.sub;
+  // 帳號 email 只採用 Apple 簽章過的 token claim；request body 的 user.email 由呼叫端自填，
+  // 不可信，不拿來建立或關聯帳號（#306）
   const appleEmail = applePayload.email;
+  const emailVerified = applePayload.email_verified === true ||
+                        applePayload.email_verified === 'true';
 
   // 2. 查找現有用戶（通過 Apple ID 或 email）
   let existingUser = await authService.findUserByAppleId(appleId) as ExistingUser | null;
 
-  // 如果沒有通過 Apple ID 找到用戶，嘗試通過 email 查找
-  if (!existingUser && appleEmail) {
+  // 如果沒有通過 Apple ID 找到用戶，且 Apple 確認 email 已驗證，才用 email 關聯既有帳號
+  // （未驗證的 email 關聯會讓別人接管同 email 的帳號，比照 Google 流程）
+  if (!existingUser && appleEmail && emailVerified) {
     const userByEmail = await authService.findUserByEmail(appleEmail);
     if (userByEmail.success && userByEmail.data) {
       existingUser = userByEmail.data.user as ExistingUser;
@@ -226,14 +237,12 @@ export const handleAppleSignIn = async (
     if (isDirectLoginEnabled) {
       // 直接建立正式用戶
       // 傳遞 Apple 的 email 驗證狀態
-      const emailVerified = applePayload.email_verified === true ||
-                            applePayload.email_verified === 'true';
       const isPrivateEmail = applePayload.is_private_email === true ||
                              applePayload.is_private_email === 'true';
 
       const newUserResult = await authService.createUserFromAppleOAuth({
         appleId,
-        email: appleEmail || userInfo?.email,
+        email: appleEmail,
         name: userInfo?.name || 'Apple User',
         photoUrl: undefined,
         emailVerified,
@@ -264,7 +273,7 @@ export const handleAppleSignIn = async (
       // 建立臨時用戶
       const tempUserResult = await authService.findOrCreateTempUserFromApple({
         appleId,
-        email: appleEmail || userInfo?.email || '',
+        email: appleEmail || '',
         name: userInfo?.name || 'Apple User',
         photoUrl: undefined
       });

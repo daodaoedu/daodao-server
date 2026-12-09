@@ -21,8 +21,6 @@ export class PermissionService {
     options?: { allowTemp?: boolean }
   ): Promise<boolean> {
     try {
-      console.log('Checking permission for user:', userId, 'resource:', resource, 'action:', action);
-      
       // 檢查是否為超級管理員
       if (await this.isSuperAdmin(userId)) {
         return true;
@@ -321,8 +319,6 @@ export class PermissionService {
     resourceId: number | string
   ): Promise<boolean> {
     try {
-      console.log('Checking resource ownership for user:', userId, 'resource:', resourceType, 'id:', resourceId);
-
       switch (resourceType) {
         case 'user': {
           // 對於用戶資源，檢查是否為用戶本人

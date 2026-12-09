@@ -8,6 +8,7 @@ import { Prisma } from '../../../generated/prisma';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { jwtService } from '../jwt.service';
+import { sessionValidityService } from './session-validity.service';
 import {
   UnauthorizedError,
   NotFoundError,
@@ -603,6 +604,9 @@ export const setUserActiveStatus = async (userId: number, isActive: boolean): Pr
       updated_at: new Date()
     }
   });
+
+  // 立即覆寫登入狀態快取，停用後既有 token 馬上失效
+  await sessionValidityService.updateCachedUserStatus(userId, isActive);
 
   return createSuccessResponse({ success: true });
 };
