@@ -12,6 +12,7 @@ import {
 import { emailService } from '../services/email/email.service';
 import { sendWelcomeEmailInBackground } from '../services/email/welcome-email.service';
 import { authService } from '../services/auth/auth.service';
+import { extendTempUserExpiry } from '../services/auth/temp-user-expiry.service';
 import { personaService } from '../services/persona.service';
 import { prisma } from '../services/database/prisma.service';
 import { createSuccessResponse } from '../utils/response-helper';
@@ -327,6 +328,9 @@ export const refreshToken = asyncHandler(async (req: Request, res: Response) => 
     ]);
     roles = (rolesResponse.data ?? []).map((role: { name: string }) => role.name);
     permissions = (permissionsResponse.data ?? []).map((permission: { name: string }) => permission.name);
+  } else {
+    // 臨時帳號仍在使用：到期時間延長為 30 天後（daodao-storage#103）
+    await extendTempUserExpiry(decoded.id);
   }
 
   const newToken = jwtService.generateToken({

@@ -123,6 +123,7 @@ describe('User Service', () => {
     photo_url: 'https://example.com/photo.jpg',
     created_date: new Date(),
     updated_date: new Date(),
+    expires_at: new Date(),
     ...overrides
   });
 

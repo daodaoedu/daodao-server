@@ -756,6 +756,9 @@ model temp_users {
   created_date DateTime @default(now()) @db.Timestamptz(6)
   updated_date DateTime @default(now()) @db.Timestamptz(6)
   apple_id     String?  @unique @db.VarChar(255)
+  expires_at   DateTime @default(dbgenerated("(now() + '30 days'::interval)")) @db.Timestamptz(6)
+
+  @@index([expires_at], map: "idx_temp_users_expires_at")
 }
 
 model user_join_group {

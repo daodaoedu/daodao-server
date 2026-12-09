@@ -10,6 +10,7 @@ import { createHash, timingSafeEqual } from 'crypto';
 import { Request, Response } from 'express';
 import { jwtService } from '../services/jwt.service';
 import { authService } from '../services/auth/auth.service';
+import { extendTempUserExpiry } from '../services/auth/temp-user-expiry.service';
 import { prisma } from '../services/database/prisma.service';
 import { createSuccessResponse } from '../utils/response-helper';
 import { asyncHandler, ConflictError, InternalServerError, NotFoundError, UnauthorizedError } from '../middleware/error.middleware';
@@ -62,7 +63,10 @@ interface DevLoginResult {
 const issueTempLogin = async (email: string, name: string | undefined): Promise<DevLoginResult> => {
   // 同 email 重複呼叫回同一列（AC-09），不論該列是否來自真實 Google 登入
   let tempUser = await prisma.temp_users.findFirst({ where: { email } });
-  if (!tempUser) {
+  if (tempUser) {
+    // 與真實登入一致：既有臨時帳號再次登入時延長到期時間（daodao-storage#103）
+    await extendTempUserExpiry(tempUser.id);
+  } else {
     try {
       const created = await authService.findOrCreateTempUser({
         googleId: devLoginGoogleId(email),

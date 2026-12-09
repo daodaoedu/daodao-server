@@ -209,6 +209,21 @@ export {
   closeBadgeAwardWorker,
 } from './badge-award.worker';
 
+// Temp User Cleanup Queue（過期臨時帳號清理）
+export {
+  TEMP_USER_CLEANUP_QUEUE_NAME,
+  createTempUserCleanupQueue,
+  registerTempUserCleanupScheduledJobs,
+  type TempUserCleanupJobData,
+} from './temp-user-cleanup.queue';
+
+// Temp User Cleanup Worker
+export {
+  createTempUserCleanupWorker,
+  closeTempUserCleanupWorker,
+  processTempUserCleanupJob,
+} from './temp-user-cleanup.worker';
+
 // Tag Rule Evaluation Queue（自動標籤規則評估器）
 export {
   TAG_RULE_QUEUE_NAME,
