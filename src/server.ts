@@ -27,6 +27,7 @@ import { loggerService } from './services/logging/logger.service';
 import { validateFutureLetterEncryptionConfig } from './config/future-letter-encryption.config';
 import { getAuthCookieName } from './utils/cookie-config';
 import { createCorsOptions } from './config/cors.config';
+import { buildCspDirectives } from './config/csp.config';
 // BullMQ
 import {
   getRawConnection,
@@ -129,15 +130,9 @@ getAuthCookieName();
 
 // 安全中間件
 app.use(helmet({
+  // script-src 不含 'unsafe-inline'；public/*.html 的 inline script 以 sha256 允許（#337）
   contentSecurityPolicy: {
-    directives: {
-      defaultSrc: ["'self'"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net"],
-      scriptSrcAttr: ["'unsafe-inline'"],  // 允許內聯事件處理器 (onclick, onkeyup 等)
-      fontSrc: ["'self'", "https://fonts.gstatic.com"],
-      imgSrc: ["'self'", "data:", "https:"],
-    },
+    directives: buildCspDirectives(),
   },
   crossOriginEmbedderPolicy: false
 }));
