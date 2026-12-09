@@ -26,6 +26,7 @@ import redis from './services/database/redis.service';
 import { loggerService } from './services/logging/logger.service';
 import { validateFutureLetterEncryptionConfig } from './config/future-letter-encryption.config';
 import { getAuthCookieName } from './utils/cookie-config';
+import { getAccessTokenTtlSeconds } from './config/auth-token.config';
 import { createCorsOptions } from './config/cors.config';
 import { buildCspDirectives } from './config/csp.config';
 // BullMQ
@@ -134,6 +135,8 @@ const PORT = process.env.PORT || 3000;
 validateFutureLetterEncryptionConfig();
 // AUTH_COOKIE_NAME 設錯時在啟動就失敗，不要等到每個需登入請求才回 500（daodaoedu/daodao#526）
 getAuthCookieName();
+// JWT_EXPIRATION 設錯時同樣在啟動就失敗（daodao-server#536）
+getAccessTokenTtlSeconds();
 
 // 安全中間件
 app.use(helmet({
