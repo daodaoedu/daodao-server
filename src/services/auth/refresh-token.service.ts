@@ -95,13 +95,29 @@ const decodeRefreshToken = (token: string): RefreshTokenClaims | undefined => {
   }
 };
 
-/** 把 jti 記為已用；回傳 true 表示這次是第一次使用。Redis 失敗時拋 503。 */
+/** Redis 斷線時 ioredis 會排隊重試；設上限讓 refresh／logout 快速回 503，不卡住請求 */
+const REDIS_TIMEOUT_MS = 1000;
+
+const withTimeout = async <T>(run: Promise<T>): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Redis command timed out')), REDIS_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([run, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/** 把 jti 記為已用；回傳 true 表示這次是第一次使用。Redis 失敗或逾時拋 503。 */
 const markUsed = async (claims: RefreshTokenClaims, onlyIfUnused: boolean): Promise<boolean> => {
   const ttl = Math.max(claims.exp - Math.floor(Date.now() / 1000), 1);
   try {
-    const result = onlyIfUnused
-      ? await redis.set(usedKey(claims.jti), '1', 'EX', ttl, 'NX')
-      : await redis.set(usedKey(claims.jti), '1', 'EX', ttl);
+    const result = await withTimeout(onlyIfUnused
+      ? redis.set(usedKey(claims.jti), '1', 'EX', ttl, 'NX')
+      : redis.set(usedKey(claims.jti), '1', 'EX', ttl));
     return result !== null;
   } catch (error) {
     loggerService.error('Refresh token store unavailable', {
@@ -113,22 +129,28 @@ const markUsed = async (claims: RefreshTokenClaims, onlyIfUnused: boolean): Prom
 };
 
 /**
- * 使用 refresh token：驗證後立即作廢（單次使用），並確認帳號仍啟用。
- * 呼叫端接著簽發新的 access token 與新的 refresh token。
+ * 使用 refresh token（單次使用）：驗簽、確認帳號仍啟用，交給 `issue` 簽發新的 token，
+ * 最後才把這個 refresh token 記為已用。
+ * 順序的理由：簽發途中（例如讀角色時 DB 出錯）失敗的話，token 沒被作廢，App 可以重試；
+ * 併發的兩次都簽了也只有搶到 SET NX 的那次回得出去，另一次回 401 並丟掉簽好的 token。
  * @throws UnauthorizedError token 無效、過期、已使用或已登出作廢，或帳號已停用／刪除
  * @throws ServiceUnavailableError Redis 不可用
  */
-export const consumeRefreshToken = async (token: unknown): Promise<RefreshTokenSubject> => {
+export const consumeRefreshToken = async <T>(
+  token: unknown,
+  issue: (subject: RefreshTokenSubject) => Promise<T>
+): Promise<T> => {
   const claims = typeof token === 'string' && token !== '' ? decodeRefreshToken(token) : undefined;
   if (!claims) {
     throw new UnauthorizedError('無效的 refresh token');
   }
+  await assertSessionActive(token as string, { id: claims.id, _id: claims._id, isTemp: claims.isTemp });
+  const grant = await issue({ id: claims.id, _id: claims._id, isTemp: claims.isTemp, username: claims.username });
   if (!(await markUsed(claims, true))) {
     loggerService.warn('Refresh token reused', { event: 'auth_refresh_token_reused', userId: claims.id });
     throw new UnauthorizedError('refresh token 已失效，請重新登入');
   }
-  await assertSessionActive(token as string, { id: claims.id, _id: claims._id, isTemp: claims.isTemp });
-  return { id: claims.id, _id: claims._id, isTemp: claims.isTemp, username: claims.username };
+  return grant;
 };
 
 /**

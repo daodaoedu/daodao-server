@@ -180,6 +180,27 @@ describe('App token exchange returns a separate refresh token (server#338)', () 
     expect((await refresh(refreshToken)).status).toBe(503);
   });
 
+  it('answers 503 instead of hanging when Redis does not respond', async () => {
+    const { refreshToken } = (await appLogin()).body;
+    redisMock.set.mockImplementation(() => new Promise(() => {}));
+    const started = Date.now();
+    expect((await refresh(refreshToken)).status).toBe(503);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('keeps the refresh token usable when issuing the new tokens fails', async () => {
+    const { refreshToken } = (await appLogin()).body;
+    jest.mocked(prisma.user_permissions.findMany).mockImplementationOnce((async () => {
+      throw new Error('connection terminated');
+    }) as never);
+
+    const failed = await refresh(refreshToken);
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+
+    // 失敗的那次沒有簽出新 token，原本的 refresh token 不應被作廢
+    expect((await refresh(refreshToken)).status).toBe(200);
+  });
+
   it('keeps the web cookie/Bearer refresh shape unchanged', async () => {
     const { accessToken } = (await appLogin()).body;
     const refreshed = await request(app()).post('/api/v1/auth/refresh').set(bearer(accessToken));

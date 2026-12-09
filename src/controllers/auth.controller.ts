@@ -379,9 +379,9 @@ export const refreshToken = asyncHandler(async (req: Request, res: Response) => 
   // App：body 帶 refresh token（/auth/token 發的），換新 access token 並輪替 refresh token
   const bodyRefreshToken = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
   if (bodyRefreshToken !== undefined) {
-    const subject = await consumeRefreshToken(bodyRefreshToken);
-    const accessToken = await issueAccessToken(subject);
-    res.json(buildTokenGrant(accessToken, issueRefreshToken(subject)));
+    const grant = await consumeRefreshToken(bodyRefreshToken, async subject =>
+      buildTokenGrant(await issueAccessToken(subject), issueRefreshToken(subject)));
+    res.json(grant);
     return;
   }
 
