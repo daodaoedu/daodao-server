@@ -279,6 +279,9 @@ const generateSummary = async (programId: number, cohortId: number, actorId: num
     result = await aiBackendClient.post<AiSummaryResponse>('/api/v1/cohort-summary/generate', {
       cohort: { name: cohort.display_name, programName: cohort.program.name, startDate: day(cohort.start_date), endDate: day(cohort.end_date), phase: resolvePhase(cohort, timezone, now), participants: count(overview[0]?.participants), checkins: count(overview[0]?.checkins) },
       entries,
+      // 代為產生摘要的帶領人（上面 assertCoach 已確認是組織成員）；ai-backend 以服務 token
+      // 認證後採信，session 登入沒有 JWT 也能產生（daodao-ai-backend#239）
+      userId: actorId,
       ...(credential ? { provider: credential.provider, apiKey: credential.apiKey } : {})
     }, { userToken });
   } catch (error) {
