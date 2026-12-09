@@ -126,4 +126,20 @@ describe('temp user expiry is extended on sign-in', () => {
     expect(response.status).toBe(200);
     expectExtendedFrom(await readExpiry(user.id), calledAt);
   });
+
+  it('refreshing a token whose temporary account was already removed still answers as before and recreates nothing', async () => {
+    const user = await insertTempUser('refresh-removed', DAY_MS);
+    await prisma.$executeRaw`DELETE FROM temp_users WHERE id = ${user.id}`;
+    const token = jwtService.generateToken({ id: user.id, username: 'refresh-removed', isTemp: true, roles: [], permissions: [] });
+    const app = express();
+    app.use(express.json());
+    app.use(cookieParser());
+    app.post('/api/v1/auth/refresh', refreshToken);
+    app.use(globalErrorHandler);
+
+    const response = await request(app).post('/api/v1/auth/refresh').set('Authorization', `Bearer ${token}`).send({});
+
+    expect(response.status).toBe(200);
+    expect(await readExpiry(user.id)).toBeNull();
+  });
 });
