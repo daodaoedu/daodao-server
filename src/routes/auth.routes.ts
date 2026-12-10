@@ -183,7 +183,19 @@ registry.registerPath({
   path: '/api/v1/auth/logout',
   tags: ['Authentication'],
   summary: '用戶登出',
-  description: '登出當前用戶會話',
+  description: '登出當前用戶會話。App 可在 body 帶 refreshToken，一併作廢，之後不能再用它換新 token。',
+  request: {
+    body: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: z.object({
+            refreshToken: z.string().optional().describe('App 的 refresh token（/auth/token 或 /auth/refresh 發的）')
+          })
+        }
+      }
+    }
+  },
   responses: {
     200: {
       description: '登出成功',
@@ -216,9 +228,27 @@ registry.registerPath({
   path: '/api/v1/auth/refresh',
   tags: ['Authentication'],
   summary: '刷新認證令牌',
-  description: '使用有效的 JWT token 獲取新的 token',
+  description: [
+    'Web：不帶 body，以 Cookie 或 Authorization header 的登入 token 換新 token，回傳 { success, data: { token } }。',
+    'App：body 帶 /auth/token 發的 refreshToken，回傳 { accessToken, tokenType: "Bearer", expiresIn, refreshToken }（同 /auth/token 形狀）；',
+    'refresh token 單次使用，用過、登出時作廢或帳號停用後回 401；無法記錄使用狀態時回 503。'
+  ].join(''),
+  request: {
+    body: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: z.object({
+            refreshToken: z.string().optional().describe('App 的 refresh token；不能用 access token 代替')
+          })
+        }
+      }
+    }
+  },
   responses: {
     200: {
+      // App（body 帶 refreshToken）的回應形狀寫在 description；schema 只列 Web 形狀，
+      // 避免產生的前端型別變成 union 而影響 web 既有讀法
       description: '刷新成功',
       content: {
         'application/json': {
@@ -227,7 +257,8 @@ registry.registerPath({
       }
     },
     401: { $ref: '#/components/responses/UnauthorizedError' },
-    500: { $ref: '#/components/responses/InternalServerError' }
+    500: { $ref: '#/components/responses/InternalServerError' },
+    503: { description: '暫時無法記錄 refresh token 使用狀態，請稍後再試' }
   },
   security: [{ bearerAuth: [] }]
 });
@@ -681,8 +712,8 @@ registry.registerPath({
           schema: z.object({
             accessToken: z.string().describe('JWT access token'),
             tokenType: z.literal('Bearer'),
-            expiresIn: z.number().describe('Token 有效期（秒）'),
-            refreshToken: z.string().describe('Refresh token'),
+            expiresIn: z.number().describe('access token 剩餘有效秒數（依 JWT_EXPIRATION，未設定為 7 天）'),
+            refreshToken: z.string().describe('Refresh token：與 accessToken 不同，只能用於 POST /auth/refresh，單次使用、30 天有效'),
             user: z.object({
               id: z.string().describe('用戶 ID'),
               email: z.string().describe('用戶 email'),

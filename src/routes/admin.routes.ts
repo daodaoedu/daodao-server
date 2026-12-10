@@ -67,6 +67,8 @@ import {
   adminUserDetailResponseSchema,
   adminLoginHistoryResponseSchema,
   adminActivityStatsResponseSchema,
+  adminUserPersonaQuerySchema,
+  adminUserPersonaResponseSchema,
   updateUserStatusResponseSchema
 } from '@/validators/admin-user.validator';
 import {
@@ -669,6 +671,36 @@ registry.registerPath({
 });
 
 /**
+ * GET /api/v1/admin/users/:userId/persona - 取得使用者學習人物誌
+ */
+registry.registerPath({
+  method: 'get',
+  path: '/api/v1/admin/users/{userId}/persona',
+  tags: ['Admin - User Management'],
+  summary: '取得使用者學習人物誌',
+  description: '取得指定使用者已作答的人物誌題目與答案，供後台使用者詳情檢視。不含檢視者自己的鎖定狀態。需要管理員權限。',
+  request: {
+    params: adminUserIdParamSchema,
+    query: adminUserPersonaQuerySchema
+  },
+  responses: {
+    200: {
+      description: '成功取得人物誌',
+      content: {
+        'application/json': {
+          schema: adminUserPersonaResponseSchema
+        }
+      }
+    },
+    401: { $ref: '#/components/responses/UnauthorizedError' },
+    403: { $ref: '#/components/responses/ForbiddenError' },
+    404: { $ref: '#/components/responses/NotFoundError' },
+    500: { $ref: '#/components/responses/InternalServerError' }
+  },
+  security: [{ bearerAuth: [] }]
+});
+
+/**
  * PUT /api/v1/admin/users/:userId/status - 更新使用者狀態
  */
 registry.registerPath({
@@ -1020,6 +1052,17 @@ router.get('/users/:userId/practices',
   authenticateAny,
   requireAdmin,
   adminUserController.getUserPracticesList as RequestHandler
+);
+
+/**
+ * GET /admin/users/:userId/persona
+ * 取得使用者學習人物誌（已作答題目）
+ * 需要：Admin 或 SuperAdmin
+ */
+router.get('/users/:userId/persona',
+  authenticateAny,
+  requireAdmin,
+  adminUserController.getUserPersona as RequestHandler
 );
 
 /**

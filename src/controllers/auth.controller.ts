@@ -13,6 +13,7 @@ import {
 import { emailService } from '../services/email/email.service';
 import { sendWelcomeEmailInBackground } from '../services/email/welcome-email.service';
 import { authService } from '../services/auth/auth.service';
+import { extendTempUserExpiry } from '../services/auth/temp-user-expiry.service';
 import { personaService } from '../services/persona.service';
 import { prisma } from '../services/database/prisma.service';
 import { createSuccessResponse } from '../utils/response-helper';
@@ -42,6 +43,8 @@ import { oauthNonceService } from '../services/auth/oauth-nonce.service';
 import { authCodeService } from '../services/auth/auth-code.service';
 import { sessionValidityService } from '../services/auth/session-validity.service';
 import { verifyLoginToken } from '../services/auth/login-token.service';
+import { consumeRefreshToken, issueRefreshToken, revokeRefreshToken } from '../services/auth/refresh-token.service';
+import * as jwt from 'jsonwebtoken';
 import { extractDeviceInfo } from '../utils/device-info.utils';
 import { isAdminRoleName } from '../constants/roles';
 
@@ -290,6 +293,14 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
     }
   }
 
+  // App 登出時一併作廢 refresh token，之後不能再換新 access token（daodao-server#338）
+  const presentedRefreshToken = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
+  if (presentedRefreshToken !== undefined && !(await revokeRefreshToken(presentedRefreshToken))) {
+    loggerService.error('Logout could not revoke refresh token', {
+      event: 'auth_logout_refresh_revoke_failed'
+    });
+  }
+
   // 清除認證 Cookie
   clearAuthCookie(res);
 
@@ -303,12 +314,79 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
 });
 
 /**
+ * 簽發新的登入 token；角色與權限一律從 DB 重讀，不沿用舊 token 的 claims
+ */
+const issueAccessToken = async (subject: {
+  id: number; _id?: string; username?: string; isTemp?: boolean;
+}): Promise<string> => {
+  let roles: string[] = [];
+  let permissions: string[] = [];
+  if (!subject.isTemp) {
+    const [rolesResponse, permissionsResponse] = await Promise.all([
+      authService.getUserRoles(subject.id),
+      authService.getUserPermissions(subject.id)
+    ]);
+    roles = (rolesResponse.data ?? []).map((role: { name: string }) => role.name);
+    permissions = (permissionsResponse.data ?? []).map((permission: { name: string }) => permission.name);
+  } else {
+    // 臨時帳號仍在使用（Web／App refresh、App 換 token）：到期時間延長為 30 天後（daodao-storage#103）
+    await extendTempUserExpiry(subject.id);
+  }
+
+  return jwtService.generateToken({
+    id: subject.id,
+    _id: subject._id,
+    username: subject.username,
+    isTemp: subject.isTemp ?? false,
+    roles,
+    permissions,
+    // 確保新 token 與原 token 不同
+    refreshedAt: Date.now()
+  });
+};
+
+/** access token 實際剩餘秒數（從 token 的 exp 計算，不寫死；daodao-server#416） */
+const secondsUntilExpiry = (token: string): number => {
+  const decoded = jwt.decode(token);
+  const exp = typeof decoded === 'object' && decoded !== null ? decoded.exp : undefined;
+  if (typeof exp !== 'number') {
+    throw new Error('Issued access token has no exp claim');
+  }
+  return Math.max(exp - Math.floor(Date.now() / 1000), 0);
+};
+
+/** App 的 token 回應（/auth/token 與帶 refresh token 的 /auth/refresh 共用） */
+interface TokenGrant {
+  accessToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
+  refreshToken: string;
+}
+
+const buildTokenGrant = (accessToken: string, newRefreshToken: string): TokenGrant => ({
+  accessToken,
+  tokenType: 'Bearer',
+  expiresIn: secondsUntilExpiry(accessToken),
+  refreshToken: newRefreshToken
+});
+
+/**
  * 刷新 token
  * POST /api/auth/refresh
- * 支援從 Cookie 或 Authorization header 取得 Token
+ * - Web：從 Cookie 或 Authorization header 取得登入 Token，回傳 { success, data: { token } }
+ * - App：body 帶 refreshToken，回傳 { accessToken, tokenType, expiresIn, refreshToken }，refresh token 單次使用
  */
 export const refreshToken = asyncHandler(async (req: Request, res: Response) => {
-  // 從 Cookie 或 Authorization header 取得 token
+  // App：body 帶 refresh token（/auth/token 發的），換新 access token 並輪替 refresh token
+  const bodyRefreshToken = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
+  if (bodyRefreshToken !== undefined) {
+    const grant = await consumeRefreshToken(bodyRefreshToken, async subject =>
+      buildTokenGrant(await issueAccessToken(subject), issueRefreshToken(subject)));
+    res.json(grant);
+    return;
+  }
+
+  // Web：從 Cookie 或 Authorization header 取得 token
   const currentToken = getAuthToken(req);
 
   if (!currentToken) {
@@ -318,28 +396,7 @@ export const refreshToken = asyncHandler(async (req: Request, res: Response) => 
   // 驗證簽章，並確認未登出撤銷、帳號仍啟用
   const decoded = await verifyLoginToken(currentToken);
 
-  // 角色與權限一律從 DB 重讀，不沿用舊 token 的 claims
-  let roles: string[] = [];
-  let permissions: string[] = [];
-  if (!decoded.isTemp) {
-    const [rolesResponse, permissionsResponse] = await Promise.all([
-      authService.getUserRoles(decoded.id),
-      authService.getUserPermissions(decoded.id)
-    ]);
-    roles = (rolesResponse.data ?? []).map((role: { name: string }) => role.name);
-    permissions = (permissionsResponse.data ?? []).map((permission: { name: string }) => permission.name);
-  }
-
-  const newToken = jwtService.generateToken({
-    id: decoded.id,
-    _id: decoded._id,
-    username: decoded.username,
-    isTemp: decoded.isTemp ?? false,
-    roles,
-    permissions,
-    // 確保新 token 與原 token 不同
-    refreshedAt: Date.now()
-  });
+  const newToken = await issueAccessToken(decoded);
 
   // 更新 Cookie
   setAuthCookie(res, newToken);
@@ -705,11 +762,15 @@ export const exchangeToken = asyncHandler(async (req: Request, res: Response) =>
     throw new UnauthorizedError('Invalid or expired authorization code');
   }
 
-  // 設定 HTTP-only Cookie
-  setAuthCookie(res, result.token);
-
   // 解碼 token 獲取用戶資訊
   const decoded = jwtService.verifyToken(result.token);
+  if (decoded.error || typeof decoded.id !== 'number') {
+    throw new UnauthorizedError('Invalid or expired authorization code');
+  }
+  const userId = decoded.id;
+
+  // 設定 HTTP-only Cookie
+  setAuthCookie(res, result.token);
 
   // 獲取用戶詳細資訊
   let userInfo: { id: string; email: string; name: string; avatar: string } = {
@@ -739,11 +800,14 @@ export const exchangeToken = asyncHandler(async (req: Request, res: Response) =>
   }
 
   // 回傳 token（camelCase 格式，與專案一致）
+  // refresh token 是另一個憑證，不能拿來打 API（daodao-server#338）；expiresIn 依實際 exp 計算（#416）
   res.json({
-    accessToken: result.token,
-    tokenType: 'Bearer',
-    expiresIn: 86400, // 24 小時
-    refreshToken: result.token, // 目前使用相同 token
+    ...buildTokenGrant(result.token, issueRefreshToken({
+      id: userId,
+      _id: decoded._id,
+      isTemp: decoded.isTemp,
+      username: decoded.username
+    })),
     user: userInfo,
     isNewUser: result.isNewUser
   });

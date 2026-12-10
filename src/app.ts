@@ -98,6 +98,8 @@ import { trackActivity } from './middleware/activity-tracker.middleware';
 // 引入 Onboarding Gate 中間件
 import { requireOnboardingComplete } from './middleware/onboarding-gate.middleware';
 import { authenticate } from './middleware/auth';
+import { getAdminCsrfMode, mountAdminCsrfGuard } from './middleware/admin-csrf.middleware';
+import adminSessionRoutes from './routes/admin-session.routes';
 
 /**
  * 設置 TypeScript 路由和模型
@@ -152,7 +154,7 @@ export function setupTypescriptRoutes(app: express.Application) {
     buddyRequestRouter, practiceBuddyRequestRouter,
     roadmapRoutes, wishRoutes, adminRoadmapRoutes, organizationRoutes, cohortJoinRoutes,
     futureLetterRoutes, timelineRoutes, spaceRoutes, challengeRoutes, activityRoutes, adminInspirationRoutes, adminChallengeRoutes,
-    meChatRoomRoutes, chatRoomRoutes, feedbackRoutes
+    meChatRoomRoutes, chatRoomRoutes, feedbackRoutes, adminSessionRoutes
   ];
   console.log('✅ 路由模組已載入');
 
@@ -195,6 +197,10 @@ export function setupTypescriptRoutes(app: express.Application) {
     });
   });
   console.log('🧪 TypeScript 測試路由已註冊 - 可在 /api/ts-test 訪問');
+
+  // Admin 寫入請求的 CSRF 防護：必須在所有 admin router 之前（daodao-admin-ui#20、daodao#501）
+  mountAdminCsrfGuard(app);
+  console.log(`🛡️ Admin CSRF guard 已掛載（ADMIN_CSRF_MODE=${getAdminCsrfMode()}）`);
 
   // 註冊認證路由
   app.use('/api/v1/auth', authRoutes);
@@ -280,6 +286,8 @@ export function setupTypescriptRoutes(app: express.Application) {
   // 註冊管理員路由（角色、權限管理）
   app.use('/api/v1/feature-flags', publicFeatureFlagsRouter);
   app.use('/api/v1/admin/feature-flags', adminFeatureFlagsRouter);
+  // admin UI httpOnly session（daodao-admin-ui#18），需在 adminRoutes 之前
+  app.use('/api/v1/admin/session', adminSessionRoutes);
   app.use('/api/v1/admin', adminRoutes);
   console.log('🔐 v1 管理員路由已註冊 - 可在 /api/v1/admin 訪問');
 
