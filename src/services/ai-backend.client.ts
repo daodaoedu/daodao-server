@@ -1,7 +1,8 @@
 /**
  * server → daodao-ai-backend 的呼叫入口。
- * - ai-backend 的 get_current_user 沒 token 會回 401，所以一律轉發使用者的 JWT；
- *   另帶 X-Service-Token（AI_BACKEND_SERVICE_TOKEN）給服務間認證用
+ * - 帶 X-Service-Token（AI_BACKEND_SERVICE_TOKEN）給服務間認證用；有使用者 JWT 時一併轉發
+ * - cohort-summary 另在 body 帶 userId（daodao-ai-backend#239），session 登入沒有 JWT 也能呼叫；
+ *   encouragement 仍依賴轉發的 JWT
  * - 所有失敗都收斂成 AiBackendError，呼叫端決定要 fallback 還是回 502
  */
 export type AiBackendErrorCode = 'not_configured' | 'unauthorized' | 'rate_limited' | 'timeout' | 'unavailable' | 'failed';
