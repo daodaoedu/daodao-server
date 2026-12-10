@@ -19,7 +19,8 @@ const profile = { appleId: 'apple-owner', email: 'owner@example.test', name: 'Or
 const existing: temp_users = {
   id: 51, google_id: null, email: profile.email, name: profile.name,
   photo_url: null, apple_id: profile.appleId, verified_login_email: null,
-  created_date: new Date('2026-01-01'), updated_date: new Date('2026-01-01')
+  created_date: new Date('2026-01-01'), updated_date: new Date('2026-01-01'),
+  expires_at: new Date('2026-01-31')
 };
 const collision = (meta: Record<string, unknown> = { target: ['apple_id'] }): Prisma.PrismaClientKnownRequestError =>
   new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: '6.16.2', meta });

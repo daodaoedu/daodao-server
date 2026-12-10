@@ -91,6 +91,11 @@ import {
   createFutureLetterWorker,
   closeFutureLetterWorker,
   type FutureLetterJobData,
+  createTempUserCleanupQueue,
+  createTempUserCleanupWorker,
+  closeTempUserCleanupWorker,
+  registerTempUserCleanupScheduledJobs,
+  type TempUserCleanupJobData,
 } from './queues';
 import { DEFAULT_EMAIL_SCHEDULES } from './types/email/practice.types';
 import type { Queue, Worker } from 'bullmq';
@@ -116,6 +121,8 @@ let tagRuleQueue: Queue<TagRuleJobData> | null = null;
 let tagRuleWorker: Worker<TagRuleJobData> | null = null;
 let cohortStatQueue: Queue<CohortStatJobData> | null = null;
 let cohortStatWorker: Worker<CohortStatJobData> | null = null;
+let tempUserCleanupQueue: Queue<TempUserCleanupJobData> | null = null;
+let tempUserCleanupWorker: Worker<TempUserCleanupJobData> | null = null;
 let futureLetterQueue: Queue<FutureLetterJobData> | null = null;
 let futureLetterWorker: Worker<FutureLetterJobData> | null = null;
 
@@ -355,6 +362,12 @@ async function initializeBullMQ(): Promise<void> {
     await registerCohortStatJobs(cohortStatQueue);
     console.log('🗼 燈塔每週統計快照排程已註冊');
 
+    // ===== Temp User Cleanup Queue（過期臨時帳號清理）=====
+    tempUserCleanupQueue = createTempUserCleanupQueue();
+    tempUserCleanupWorker = createTempUserCleanupWorker();
+    await registerTempUserCleanupScheduledJobs(tempUserCleanupQueue);
+    console.log('🧹 過期臨時帳號清理排程已註冊（每小時 15 分）');
+
     console.log('✅ BullMQ 系統初始化完成');
   } catch (error) {
     console.error('❌ BullMQ 初始化失敗:', error);
@@ -443,6 +456,8 @@ async function gracefulShutdown(signal: string) {
     if (cohortStatQueue) await cohortStatQueue.close();
     if (futureLetterWorker) await closeFutureLetterWorker(futureLetterWorker);
     if (futureLetterQueue) await futureLetterQueue.close();
+    if (tempUserCleanupWorker) await closeTempUserCleanupWorker(tempUserCleanupWorker);
+    if (tempUserCleanupQueue) await tempUserCleanupQueue.close();
 
     // 關閉 BullMQ Redis 連線
     await closeQueueConnection();
