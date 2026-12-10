@@ -5,6 +5,7 @@
 
 import { Response, CookieOptions } from 'express';
 import { getAdminSessionToken } from './admin-session-cookie';
+import { getAccessTokenTtlSeconds } from '../config/auth-token.config';
 
 /** Auth Cookie 預設名稱（正式站） */
 export const DEFAULT_AUTH_COOKIE_NAME = 'auth_token';
@@ -26,7 +27,7 @@ export const getAuthCookieName = (): string => {
   return configured;
 };
 
-/** Cookie 過期時間（7天，單位：毫秒） */
+/** 未設定 JWT_EXPIRATION 時的 Cookie 過期時間（7天，單位：毫秒） */
 export const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
@@ -35,11 +36,11 @@ export const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
  * @returns Cookie 選項
  */
 export const getCookieOptions = (options: {
-  /** Cookie 過期時間（毫秒） */
+  /** Cookie 過期時間（毫秒）；預設跟登入 token 有效期（JWT_EXPIRATION）一致 */
   maxAge?: number;
 } = {}): CookieOptions => {
   const {
-    maxAge = COOKIE_MAX_AGE_MS
+    maxAge = getAccessTokenTtlSeconds() * 1000
   } = options;
 
   const cookieOptions: CookieOptions = {

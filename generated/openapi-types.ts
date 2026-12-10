@@ -7055,7 +7055,7 @@ export interface paths {
         put?: never;
         /**
          * 用戶登出
-         * @description 登出當前用戶會話
+         * @description 登出當前用戶會話。App 可在 body 帶 refreshToken，一併作廢，之後不能再用它換新 token。
          */
         post: {
             parameters: {
@@ -7064,7 +7064,14 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description App 的 refresh token（/auth/token 或 /auth/refresh 發的） */
+                        refreshToken?: string;
+                    };
+                };
+            };
             responses: {
                 /** @description 登出成功 */
                 200: {
@@ -7096,7 +7103,7 @@ export interface paths {
         put?: never;
         /**
          * 刷新認證令牌
-         * @description 使用有效的 JWT token 獲取新的 token
+         * @description Web：不帶 body，以 Cookie 或 Authorization header 的登入 token 換新 token，回傳 { success, data: { token } }。App：body 帶 /auth/token 發的 refreshToken，回傳 { accessToken, tokenType: "Bearer", expiresIn, refreshToken }（同 /auth/token 形狀）；refresh token 單次使用，用過、登出時作廢或帳號停用後回 401；無法記錄使用狀態時回 503。
          */
         post: {
             parameters: {
@@ -7105,7 +7112,14 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description App 的 refresh token；不能用 access token 代替 */
+                        refreshToken?: string;
+                    };
+                };
+            };
             responses: {
                 /** @description 刷新成功 */
                 200: {
@@ -7118,6 +7132,13 @@ export interface paths {
                 };
                 401: components["responses"]["UnauthorizedError"];
                 500: components["responses"]["InternalServerError"];
+                /** @description 暫時無法記錄 refresh token 使用狀態，請稍後再試 */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         delete?: never;
@@ -7729,9 +7750,9 @@ export interface paths {
                             accessToken: string;
                             /** @enum {string} */
                             tokenType: "Bearer";
-                            /** @description Token 有效期（秒） */
+                            /** @description access token 剩餘有效秒數（依 JWT_EXPIRATION，未設定為 7 天） */
                             expiresIn: number;
-                            /** @description Refresh token */
+                            /** @description Refresh token：與 accessToken 不同，只能用於 POST /auth/refresh，單次使用、30 天有效 */
                             refreshToken: string;
                             user: {
                                 /** @description 用戶 ID */
