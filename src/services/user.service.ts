@@ -9,7 +9,7 @@ import { anonymizeCohortEnrollments } from './cohort-anonymization.service';
 import { anonymizeCohortResourceAuthors } from './cohort-resource-author-anonymization.service';
 import { jwtService } from './jwt.service';
 import { sessionValidityService } from './auth/session-validity.service';
-import { generateEmailVerificationToken } from './email-verification-token.service';
+import { buildEmailVerificationLink, generateEmailVerificationToken } from './email-verification-token.service';
 import { emailService } from './email/email.service';
 import { sendWelcomeEmailInBackground } from './email/welcome-email.service';
 import { quizService } from './quiz.service';
@@ -1084,7 +1084,8 @@ const createUser = async (
       });
       pendingEmail = {
         email: createdUser.contacts.email,
-        verifyLink: `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${encodeURIComponent(verificationToken)}`,
+        // token 只放在前端頁的 fragment，不進 query string（daodao-server#205）
+        verifyLink: buildEmailVerificationLink(verificationToken),
         nickname: createdUser.nickname || undefined,
         userId: createdUser.id
       };

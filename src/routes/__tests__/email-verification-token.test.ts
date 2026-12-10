@@ -57,8 +57,9 @@ async function tokenFromVerificationMail(): Promise<string> {
   const calls = (emailService.sendVerificationEmail as jest.Mock).mock.calls;
   const link = calls[calls.length - 1][1] as string;
   const url = new URL(link);
-  expect(`${url.origin}${url.pathname}`).toBe(`${BACKEND}/api/v1/auth/verify-email`);
-  const token = url.searchParams.get('token');
+  // 連結指向前端驗證頁，token 只在 fragment（daodao-server#205）
+  expect(`${url.origin}${url.pathname}`).toBe(`${FRONTEND}/auth/verify-email`);
+  const token = new URLSearchParams(url.hash.slice(1)).get('token');
   expect(token).toBeTruthy();
   return token as string;
 }

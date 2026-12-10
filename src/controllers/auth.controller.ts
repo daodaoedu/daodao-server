@@ -6,6 +6,7 @@
 import { Request, Response } from 'express';
 import { jwtService } from '../services/jwt.service';
 import {
+  buildEmailVerificationLink,
   generateEmailVerificationToken,
   verifyEmailVerificationToken
 } from '../services/email-verification-token.service';
@@ -536,17 +537,24 @@ export const resetPassword = asyncHandler(async (_req: Request, _res: Response) 
 /**
  * 驗證電子郵件
  * POST /api/auth/verify-email
+ * 前端驗證頁從連結 fragment（#token=）讀出 token 後送來（daodao-server#205）。
+ * token 已綁定用戶，不需要也不比對 email。
+ * 回傳 data.status：verified（這次完成驗證）或 already_verified（之前已驗證，重開連結不算錯）
  */
 export const verifyEmail = asyncHandler(async (req: Request, res: Response) => {
-  const { token, email } = req.body;
-  
-  if (!token) {
+  const { token } = req.body;
+
+  if (!token || typeof token !== 'string') {
     throw new BadRequestError('驗證令牌為必填欄位');
   }
 
-  if (!email) {
-    throw new BadRequestError('電子郵件為必填欄位');
-  }
+  const respond = (status: 'verified' | 'already_verified'): void => {
+    const response = createSuccessResponse({
+      message: status === 'verified' ? '郵件驗證成功' : '郵件已驗證',
+      status
+    });
+    res.json(verifyEmailResponseSchema.parse(response));
+  };
 
   try {
     const cleanedToken = token.replace('Bearer', '').trim();
@@ -568,7 +576,8 @@ export const verifyEmail = asyncHandler(async (req: Request, res: Response) => {
 
     // 檢查是否已驗證
     if (user.verified) {
-      throw new BadRequestError('郵件已驗證');
+      respond('already_verified');
+      return;
     }
 
     // 更新用戶郵件驗證狀態
@@ -578,20 +587,15 @@ export const verifyEmail = asyncHandler(async (req: Request, res: Response) => {
     }
     if (!verifyResponse.data?.success) {
       // 併發請求已先完成驗證（歡迎信由那一次負責）
-      throw new BadRequestError('郵件已驗證');
+      respond('already_verified');
+      return;
     }
     loggerService.info('User email verification updated', { userId: user.id });
 
     // Email 驗證成功，寄歡迎信（註冊時 email 尚未驗證，延後到此刻）
     sendWelcomeEmailInBackground(user.id, 'verify-email');
 
-    const response = createSuccessResponse({
-      message: '郵件驗證成功'
-    });
-
-    // 驗證與回傳響應
-    const validatedResponse = verifyEmailResponseSchema.parse(response);
-    res.json(validatedResponse);
+    respond('verified');
   } catch (err) {
     loggerService.error('verifyEmail error', {
       error: err instanceof Error ? err.message : String(err)
@@ -601,9 +605,10 @@ export const verifyEmail = asyncHandler(async (req: Request, res: Response) => {
 });
 
 /**
- * 驗證電子郵件（GET 版本）
+ * 驗證電子郵件（GET 版本，舊連結相容用）
  * GET /api/auth/verify-email?token=xxx
- * 用於郵件中的點擊連結驗證，驗證後重定向到前端
+ * daodao-server#205 前寄出的驗證信連結會打到這裡；新信已改用前端頁 #token=。
+ * 驗證 token 24 小時到期，部署滿 24 小時後已無有效的舊連結，可另行移除此端點。
  */
 export const verifyEmailGet = asyncHandler(async (req: Request, res: Response) => {
   const { token } = req.query;
@@ -689,7 +694,7 @@ export const resendVerificationEmail = asyncHandler(async (req: Request, res: Re
 
     await emailService.sendVerificationEmail(
       email,
-      `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${encodeURIComponent(verificationToken)}`,
+      buildEmailVerificationLink(verificationToken),
       user.nickname || undefined,
       user.id
     );

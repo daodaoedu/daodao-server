@@ -74,6 +74,18 @@ export const verifyEmailVerificationToken = (token: string): EmailVerificationTo
   }
 };
 
+/**
+ * 驗證信連結（daodao-server#205）
+ *
+ * token 放在前端頁面的 fragment（`#token=`）：瀏覽器不會把 fragment 送給任何 server，
+ * 也不會放進 Referer，所以 token 不會留在 proxy／CDN／nginx 存取紀錄。
+ * 前端頁讀出 token、從網址列移除後，以 POST /api/v1/auth/verify-email 的 body 送回。
+ */
+export const buildEmailVerificationLink = (token: string): string => {
+  const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
+  return `${frontendUrl}/auth/verify-email#token=${encodeURIComponent(token)}`;
+};
+
 /** 帶有用途標記的 token（例如驗證信 token）不是登入 token。 */
 export const isPurposeScopedToken = (payload: unknown): boolean =>
   typeof payload === 'object' && payload !== null && 'purpose' in payload;
