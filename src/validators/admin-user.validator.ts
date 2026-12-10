@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { registry } from '../config/openapi-registry';
 import { apiSuccessResponseSchema, paginatedApiResponseSchema } from './api-response.validators';
+import { profileMeDataSchema } from './persona.validators';
 
 // ============================================================================
 // Query Schemas
@@ -462,6 +463,20 @@ export const adminLoginHistoryResponseSchema = paginatedApiResponseSchema(loginH
  */
 export const adminActivityStatsResponseSchema = apiSuccessResponseSchema(userActivityStatsSchema)
   .openapi('AdminActivityStatsResponse');
+
+/**
+ * Admin 使用者人物誌查詢參數 schema
+ */
+export const adminUserPersonaQuerySchema = z.object({
+  locale: z.enum(['zh-TW', 'en']).optional().default('zh-TW')
+    .openapi({ description: '題目語系（預設 zh-TW）', example: 'zh-TW' })
+}).openapi('AdminUserPersonaQuery');
+
+/**
+ * Admin 使用者人物誌回應 schema（只含目標使用者已作答的題目，不含檢視者自己的鎖定狀態）
+ */
+export const adminUserPersonaResponseSchema = apiSuccessResponseSchema(profileMeDataSchema)
+  .openapi('AdminUserPersonaResponse');
 
 // ============================================================================
 // Type exports

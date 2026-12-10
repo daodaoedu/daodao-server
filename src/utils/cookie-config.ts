@@ -4,6 +4,7 @@
  */
 
 import { Response, CookieOptions } from 'express';
+import { getAdminSessionToken } from './admin-session-cookie';
 
 /** Auth Cookie 預設名稱（正式站） */
 export const DEFAULT_AUTH_COOKIE_NAME = 'auth_token';
@@ -100,7 +101,9 @@ export const clearAuthCookie = (res: Response): void => {
 
 /**
  * 從 Request 取得認證 Token
- * 優先從 Cookie 取，備援從 Authorization header 取
+ * 順序：admin session Cookie → 本環境 Auth Cookie → Authorization header
+ * admin session Cookie 是 host-only，只會出現在 admin host 的請求（daodao-admin-ui#18），
+ * f2e 與 mobile 的行為不變。
  * @param req - Express Request (需要 cookie-parser 中間件)
  * @returns Token 或 undefined
  */
@@ -108,6 +111,12 @@ export const getAuthToken = (req: {
   cookies?: Record<string, string>;
   headers: { authorization?: string };
 }): string | undefined => {
+  // 0. admin UI 專屬 session Cookie
+  const adminSessionToken = getAdminSessionToken(req);
+  if (adminSessionToken) {
+    return adminSessionToken;
+  }
+
   // 1. 優先從 Cookie 取
   const cookieToken = req.cookies?.[getAuthCookieName()];
   if (cookieToken) {
