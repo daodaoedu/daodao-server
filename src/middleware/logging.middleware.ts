@@ -19,6 +19,8 @@ function generateRequestId(): string {
   return `req_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 }
 
+const LIGHTHOUSE_MCP_PATH = /\/lighthouse-mcp(?:[/?]|$)/i;
+
 /**
  * 判斷是否需要記錄請求體（排除敏感資料）
  */
@@ -27,6 +29,7 @@ export function shouldLogRequestBody(path: string, method: string): boolean {
     /\/auth\/login/i,
     /\/auth\/register/i,
     /\/auth\/password/i,
+    LIGHTHOUSE_MCP_PATH,
     /\/email/i,
     /\/future-letters(?:[/?]|$)/i,
     /\/surveys\/public\/[^/]+\/responses(?:[/?]|$)/i,
@@ -48,7 +51,7 @@ function isSensitiveAnswerPath(path: string): boolean {
 }
 
 export function sanitizeRequestBodyForLogging(path: string, data: unknown): unknown {
-  return isSensitiveAnswerPath(path) ? '[REDACTED]' : sanitizeLogData(data);
+  return isSensitiveAnswerPath(path) || LIGHTHOUSE_MCP_PATH.test(path) ? '[REDACTED]' : sanitizeLogData(data);
 }
 
 /**

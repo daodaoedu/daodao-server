@@ -122,6 +122,68 @@ describe('organization membership and suspension at the actual PostgreSQL bounda
     }
   });
 
+  it('reads only the requested dates across stable pages and rejects a changed snapshot even when the total is unchanged', async () => {
+    const dates = { from: '2026-11-01', to: '2026-11-02' };
+    await prisma.practice_checkins.createMany({ data: [
+      { id: 27704, practice_id: id, user_id: learner, checkin_date: new Date('2026-11-02'), created_at: new Date('2026-11-02'), note: '第二日請求' },
+      { id: 27705, practice_id: id, user_id: learner, checkin_date: new Date('2026-11-03'), created_at: new Date('2026-11-03'), note: '範圍外' },
+    ] });
+    try {
+      const first = await cohortFeedService.get(id, actor, 1, 0, id, dates);
+      expect(first).toMatchObject({ total: 2, pendingResponseCount: 2, items: [{ id: '27704', note: '第二日請求' }] });
+      expect(first.snapshot).toMatch(/^[0-9a-f]{64}$/);
+      const page = { ...dates, snapshot: first.snapshot };
+      await prisma.practice_checkins.update({ where: { id: 27705 }, data: { note: '範圍外變更' } });
+      await expect(cohortFeedService.get(id, actor, 1, 1, id, page)).resolves.toMatchObject({
+        total: 2, snapshot: first.snapshot, items: [{ id: String(id), note: '組織私密打卡' }]
+      });
+      await expect(cohortFeedService.get(id, learner, 1, 0, id, dates)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(cohortFeedService.get(id, actor, 1, 1, id, { ...page, from: '2026-10-31' })).rejects.toMatchObject({ statusCode: 409 });
+      await prisma.practice_checkins.update({ where: { id: 27704 }, data: { note: '更改而筆數一致' } });
+      await expect(cohortFeedService.get(id, actor, 1, 1, id, page)).rejects.toMatchObject({ statusCode: 409 });
+      await prisma.organization_members.deleteMany({ where: { organization_id: id } });
+      await expect(cohortFeedService.get(id, actor, 1, 1, id, page)).rejects.toMatchObject({ statusCode: 403 });
+    } finally {
+      await prisma.practice_checkins.deleteMany({ where: { id: { in: [27704, 27705] } } });
+    }
+  });
+
+  it('returns only the delegated check-in fields and hashes the information the coach can read', async () => {
+    const dates = { from: '2026-11-01', to: '2026-11-02' };
+    const read = (offset: number, snapshot?: string): ReturnType<typeof cohortFeedService.getMcpSnapshot> =>
+      cohortFeedService.getMcpSnapshot(id, id, actor, 1, offset, id, { ...dates, snapshot }, now);
+    await prisma.practice_checkins.create({ data: {
+      id: 27704, practice_id: id, user_id: learner, checkin_date: new Date('2026-11-02'),
+      created_at: new Date('2026-11-02'), note: '第二日請求',
+    } });
+    await prisma.comments.create({ data: {
+      id: 27706, target_id: 27704, user_id: actor, target_type: 'checkin', content: '私人留言', visibility: 'private',
+    } });
+    try {
+      const first = await read(0);
+      await expect(cohortFeedService.getMcpSnapshot(id + 1, id, actor, 1, 0, id, dates, now))
+        .rejects.toMatchObject({ statusCode: 403 });
+      await expect(cohortFeedService.getMcpSnapshot(id, id, actor, 1, 0, id, dates, new Date('2027-04-01')))
+        .rejects.toMatchObject({ statusCode: 410 });
+      expect(first).toEqual({
+        perspective: 'coach',
+        snapshot: expect.stringMatching(/^[0-9a-f]{64}$/),
+        total: 2,
+        items: [{ id: '27704', checkinDate: '2026-11-02', note: '第二日請求', practice: { title: 'ACL 實踐' }, user: { name: '測試學員' }, commentCount: 1 }]
+      });
+      await prisma.comments.update({ where: { id: 27706 }, data: { content: '修改私人留言' } });
+      await prisma.practice_checkins.update({ where: { id: 27704 }, data: { mood: 'happy', image_urls: ['https://example.invalid/private.png'] } });
+      await prisma.contacts.update({ where: { id: learner }, data: { photo_url: 'https://example.invalid/learner.png' } });
+      await expect(read(1, first.snapshot)).resolves.toMatchObject({ snapshot: first.snapshot, items: [{ id: String(id) }] });
+      await prisma.comments.delete({ where: { id: 27706 } });
+      await expect(read(1, first.snapshot)).rejects.toMatchObject({ statusCode: 409 });
+    } finally {
+      await prisma.comments.deleteMany({ where: { id: 27706 } });
+      await prisma.practice_checkins.deleteMany({ where: { id: 27704 } });
+      await prisma.contacts.update({ where: { id: learner }, data: { photo_url: null } });
+    }
+  });
+
   it('does not expose the feed to an outsider', async () => {
     await expect(cohortFeedService.get(id, 27703, 20, 0)).rejects.toMatchObject({ statusCode: 403 });
   });
