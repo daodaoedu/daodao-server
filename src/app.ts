@@ -80,6 +80,7 @@ import adminRoadmapRoutes from './routes/admin-roadmap.routes';
 // 引入問卷路由
 import surveyRoutes from './routes/survey.routes';
 import organizationRoutes from './routes/organization.routes';
+import lighthouseMcpRoutes from './routes/lighthouse-mcp.routes';
 import cohortJoinRoutes from './routes/cohort-join.routes';
 import challengeRoutes from './routes/challenge.routes';
 import activityRoutes from './routes/activity.routes';
@@ -332,6 +333,7 @@ export function setupTypescriptRoutes(app: express.Application) {
   app.use('/api/v1/surveys', surveyRoutes);
   console.log('📋 v1 問卷路由已註冊 - 可在 /api/v1/surveys 訪問');
 
+  app.use('/api/v1/lighthouse-mcp', lighthouseMcpRoutes);
   app.use('/api/v1/lighthouse', organizationRoutes);
   console.log('🗼 v1 燈塔組織路由已註冊 - 可在 /api/v1/lighthouse/organizations 訪問');
   app.use('/api/v1/cohorts', cohortJoinRoutes);

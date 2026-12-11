@@ -297,6 +297,7 @@ jobs:
           FUTURE_LETTER_ENCRYPTION_KEYS: ${{ secrets.FUTURE_LETTER_ENCRYPTION_KEYS }}
           # dev-login 測試登入端點的 secret：只在 dev 環境注入；prod 一律清除（路由在 prod 本來就不掛載，這是第二道保險）
           DEV_LOGIN_SECRET: ${{ secrets.DEV_LOGIN_SECRET }}
+          LIGHTHOUSE_MCP_CLIENT_SECRET: ${{ secrets.LIGHTHOUSE_MCP_CLIENT_SECRET }}
         run: |
           if [ -z "$FUTURE_LETTER_ENCRYPTION_KEYS" ]; then
             echo "❌ FUTURE_LETTER_ENCRYPTION_KEYS is not configured for this GitHub environment"
@@ -316,8 +317,19 @@ jobs:
             fi
           fi
 
-          ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=10 \
-            root@$LINODE_INSTANCE_IP bash -s -- "$FUTURE_LETTER_ENCRYPTION_KEYS_B64" "$DEV_LOGIN_SECRET_B64" << 'ENDSSH'
+          LIGHTHOUSE_MCP_DEV_SECRET=""
+          if [ "$APP_ENV" = "dev" ] && [ -n "$LIGHTHOUSE_MCP_CLIENT_SECRET" ]; then
+            if ! [[ "$LIGHTHOUSE_MCP_CLIENT_SECRET" =~ ^[A-Za-z0-9_-]{43,128}$ ]]; then
+              echo "LIGHTHOUSE_MCP_CLIENT_SECRET has an invalid format" >&2
+              exit 1
+            fi
+            LIGHTHOUSE_MCP_DEV_SECRET="$LIGHTHOUSE_MCP_CLIENT_SECRET"
+          fi
+
+          {
+            # Secret syntax is validated above. SSH receives it over encrypted stdin, not argv.
+            printf 'DEPLOY_LIGHTHOUSE_MCP_CLIENT_SECRET=%s\n' "$LIGHTHOUSE_MCP_DEV_SECRET"
+            cat << 'ENDSSH'
             set -e
             DEPLOY_FUTURE_LETTER_ENCRYPTION_KEYS=$(printf '%s' "$1" | base64 --decode)
             DEPLOY_DEV_LOGIN_SECRET=$(printf '%s' "$2" | base64 --decode)
@@ -463,6 +475,13 @@ jobs:
             fi
             unset DEPLOY_DEV_LOGIN_SECRET
 
+            if [ "$APP_ENV" = "dev" ] && [ -n "$DEPLOY_LIGHTHOUSE_MCP_CLIENT_SECRET" ]; then
+              persist_env_value "LIGHTHOUSE_MCP_CLIENT_SECRET" "$DEPLOY_LIGHTHOUSE_MCP_CLIENT_SECRET" "$ENV_FILE"
+            else
+              remove_env_key "LIGHTHOUSE_MCP_CLIENT_SECRET" "$ENV_FILE"
+            fi
+            unset DEPLOY_LIGHTHOUSE_MCP_CLIENT_SECRET
+
             # 載入環境變數
             set -o allexport && source .env.${APP_ENV} && set +o allexport
             echo "Environment variables loaded for $APP_ENV"
@@ -605,6 +624,8 @@ jobs:
 
             echo "=== Deployment completed successfully ==="
           ENDSSH
+          } | ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=10 \
+            root@$LINODE_INSTANCE_IP bash -s -- "$FUTURE_LETTER_ENCRYPTION_KEYS_B64" "$DEV_LOGIN_SECRET_B64"
 
   # ===== 部署後驗證階段 =====
   # 目的：確保部署成功且服務正常運行
