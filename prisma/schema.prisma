@@ -84,6 +84,7 @@ model contacts {
   line               String?  @db.VarChar(255)
   fb                 String?  @db.VarChar(255)
   threads            String?  @db.VarChar(255)
+  x                  String?  @db.VarChar(2048)
   linkedin           String?  @db.VarChar(255)
   github             String?  @db.VarChar(255)
   website            String?  @db.VarChar(2048)
@@ -881,11 +882,13 @@ model users {
   custom_id                            String?                    @db.VarChar(255)
   custom_id_created_at                 DateTime?                  @db.Timestamp(6)
   personal_slogan                      String?
+  professional_title                   String?                    @db.VarChar(80)
   referral_source                      String?                    @db.VarChar(255)
   custom_id_verified                   Boolean?                   @default(false)
   professional_field                   String?                    @db.VarChar(255)
   activity_stats_id                    Int?
   custom_position                      String?                    @db.VarChar(100)
+  is_email_public                      Boolean                    @default(false)
   hide_connections_count               Boolean                    @default(false)
   cohort_enrollments                   cohort_enrollments[]
   inspiration_decks                    inspiration_decks[]

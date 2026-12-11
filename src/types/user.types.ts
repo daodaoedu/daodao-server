@@ -66,6 +66,7 @@ export interface CreateUserRequest {
     line?: string;
     facebook?: string;
     threads?: string;
+    x?: string;
     linkedin?: string;
     website?: string;
     github?: string;
@@ -96,6 +97,7 @@ export interface CreateUserRequest {
 // 用戶更新請求介面
 export interface UpdateUserRequest {
   name?: string;
+  professionalTitle?: string;
   photoURL?: string;
   gender?: string;
   birthDay?: Date | string;
@@ -105,6 +107,7 @@ export interface UpdateUserRequest {
     line?: string;
     facebook?: string;
     threads?: string;
+    x?: string;
     linkedin?: string;
     website?: string;
     github?: string;
@@ -128,6 +131,7 @@ export interface UpdateUserRequest {
   personalSlogan?: string;
   referralSource?: ReferralSource | string; // 允許自定義輸入
   hideConnectionsCount?: boolean;
+  isEmailPublic?: boolean;
 }
 
 // 用戶更新請求介面（含頭像檔案）
@@ -155,6 +159,9 @@ export interface CustomIdSetResponse {
 export interface FormattedUserResponse {
   id: string; // external_id (UUID)
   name: string | null; // nickname
+  professionalTitle: string | null;
+  hideConnectionsCount: boolean;
+  isEmailPublic: boolean;
   gender: 'male' | 'female' | 'other' | null;
   email: string | null;
   photoURL: string | null;
@@ -182,6 +189,7 @@ export interface FormattedUserResponse {
     line: string | null;
     facebook: string | null;
     threads: string | null;
+    x: string | null;
     linkedin: string | null;
     website: string | null;
     github: string | null;

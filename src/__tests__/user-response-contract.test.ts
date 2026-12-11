@@ -3,7 +3,7 @@ import '../config/openapi-registry';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import request from 'supertest';
 import { globalErrorHandler } from '../middleware/error.middleware';
-import { usersListResponseSchema, userSuccessResponseSchema } from '../validators/user.validators';
+import { publicUserSuccessResponseSchema, usersListResponseSchema, userSuccessResponseSchema } from '../validators/user.validators';
 
 const sensitiveEmail = 'private@secret-domain.com';
 const sensitivePassword = 'hashed_$2b$10_secret_password_hash';
@@ -36,14 +36,17 @@ const mockUser = {
   basicInfo: { selfIntroduction: '自我介紹', shareList: null, wantToDoList: ['學習'] },
   contactList: {
     email: sensitiveEmail, photoURL: null, isSubscribeEmail: true,
-    instagram: null, discord: null, line: null, facebook: null,
-    threads: null, linkedin: null, website: null, github: null
+    instagram: null, discord: 'legacy-discord', line: 'legacy-line', facebook: 'legacy-facebook',
+    threads: null, x: 'https://x.com/testuser', linkedin: null, website: null, github: null
   },
   customId: 'testuser',
   customIdVerified: true,
   customIdCreatedAt: '2024-01-15T10:30:00.000Z',
   professionalField: ['technology_ict'],
   personalSlogan: null,
+  professionalTitle: '職涯諮詢師',
+  hideConnectionsCount: true,
+  isEmailPublic: false,
   referralSource: sensitiveReferralSource,
   lastLoginAt: '2024-01-20T08:30:00.000Z',
   lastActiveAt: '2024-01-20T14:25:00.000Z',
@@ -74,6 +77,7 @@ const service = {
   getAllUsers: jest.fn().mockResolvedValue(paginatedResult),
   getMe: jest.fn().mockResolvedValue(successResult),
   getOneUser: jest.fn().mockResolvedValue(successResult),
+  getUserByCustomId: jest.fn().mockResolvedValue(successResult),
   createUser: jest.fn(),
   updateUser: jest.fn(),
   deleteUser: jest.fn(),
@@ -87,6 +91,12 @@ jest.mock('../services/user.service', () => ({
   getCommonCirclesCount: jest.fn().mockResolvedValue(0),
   getUserConnectionsCount: jest.fn().mockResolvedValue(0)
 }));
+const findProfile = jest.fn();
+
+jest.mock('../services/database/prisma.service', () => ({
+  prisma: { users: { findFirst: findProfile } }
+}));
+
 jest.mock('../services/practice.service', () => ({
   getRecentPracticeCount: jest.fn().mockResolvedValue(0)
 }));
@@ -129,6 +139,7 @@ beforeEach(() => {
   service.getAllUsers.mockResolvedValue(structuredClone(paginatedResult));
   service.getMe.mockResolvedValue(structuredClone(successResult));
   service.getOneUser.mockResolvedValue(structuredClone(successResult));
+  service.getUserByCustomId.mockResolvedValue(structuredClone(successResult));
   (permissionService.isAdmin as jest.Mock).mockResolvedValue(false);
 });
 
@@ -190,6 +201,13 @@ describe('authenticated self-view (GET /users/me)', () => {
     expect(res.body.data.id).toBe('test-uuid-001');
     expect(res.body.data.email).toBe(sensitiveEmail);
     expect(res.body.data.loginCount).toBe(42);
+    expect(res.body.data.hideConnectionsCount).toBe(true);
+    expect(res.body.data.isEmailPublic).toBe(false);
+    expect(res.body.data.contactList).toMatchObject({
+      facebook: 'legacy-facebook',
+      discord: 'legacy-discord',
+      line: 'legacy-line'
+    });
     expect(() => userSuccessResponseSchema.parse(res.body)).not.toThrow();
   });
 
@@ -202,10 +220,11 @@ describe('authenticated self-view (GET /users/me)', () => {
 });
 
 describe('public profile (GET /users/:id)', () => {
-  it('validates the single-user response against userSuccessResponseSchema', async () => {
+  it('validates the single-user response against publicUserSuccessResponseSchema', async () => {
     const res = await request(app).get('/api/v1/users/123e4567-e89b-12d3-a456-426614174000').expect(200);
-    expect(() => userSuccessResponseSchema.parse(res.body)).not.toThrow();
+    expect(() => publicUserSuccessResponseSchema.parse(res.body)).not.toThrow();
     expect(res.body.data.id).toBe('test-uuid-001');
+    expect(res.text).not.toContain(sensitiveEmail);
   });
 
   it('returns 404 for a nonexistent user', async () => {
@@ -218,6 +237,49 @@ describe('public profile (GET /users/:id)', () => {
     const res = await request(app).get('/api/v1/users/not-a-uuid').expect(400);
     expect(res.body.success).toBe(false);
     expect(service.getOneUser).not.toHaveBeenCalled();
+  });
+});
+
+describe('public contact data', () => {
+  it.each([
+    ['/api/v1/users', true],
+    ['/api/v1/users/123e4567-e89b-12d3-a456-426614174000', false],
+    ['/api/v1/users/custom-id/testuser', false]
+  ])('omits legacy social keys from %s', async (path, isList) => {
+    const res = await request(app).get(path).expect(200);
+    const contactList = (isList ? res.body.data[0] : res.body.data).contactList;
+    expect(contactList).not.toHaveProperty('facebook');
+    expect(contactList).not.toHaveProperty('discord');
+    expect(contactList).not.toHaveProperty('line');
+    expect(contactList.x).toBe('https://x.com/testuser');
+    expect(res.text).not.toContain(sensitiveEmail);
+  });
+});
+
+describe('public profile email visibility', () => {
+  it.each([
+    [false, true, true, sensitiveEmail, null],
+    [true, true, true, sensitiveEmail, sensitiveEmail],
+    [true, false, true, sensitiveEmail, null],
+    [true, true, false, sensitiveEmail, null],
+    [true, true, true, null, null]
+  ])('returns only an opted-in address (%s, %s, %s, %s)', async (
+    isEmailPublic, isOpenProfile, isActive, email, expected
+  ) => {
+    findProfile.mockResolvedValueOnce({
+      id: 24,
+      external_id: 'test-uuid-001',
+      is_email_public: isEmailPublic,
+      is_open_profile: isOpenProfile,
+      is_active: isActive,
+      contacts: { email }
+    });
+
+    const res = await request(app).get('/api/v1/users/profile/testuser').expect(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body.data.publicEmail).toBe(expected);
+    expect(res.body.data.contactList).not.toHaveProperty('email');
+    if (expected === null) expect(res.text).not.toContain(sensitiveEmail);
   });
 });
 

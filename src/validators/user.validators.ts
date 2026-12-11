@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod';
+import { httpUrlSchema } from './url.validators';
 import { registry } from '../config/openapi-registry';
 import {
   apiSuccessResponseSchema,
@@ -115,6 +116,12 @@ const contactListSchema = z.object({
     .openapi({
       description: 'Threads 帳號（傳空字串清空）',
       example: '@john_doe'
+    }),
+  x: httpUrlSchema('無效的網址格式').max(2048)
+    .or(z.literal('')).optional()
+    .openapi({
+      description: 'X 個人檔案網址（傳空字串清空）',
+      example: 'https://x.com/john_doe'
     }),
   linkedin: clearableStringSchema
     .openapi({
@@ -388,9 +395,17 @@ export const updateUserSchema = z.object({
   professionalField: professionalFieldSchema,
   personalSlogan: personalSloganSchema,
   referralSource: referralSourceSchema,
+  isEmailPublic: z.boolean().optional().openapi({
+    description: '是否公開個人檔案的電子郵件',
+    example: false
+  }),
   hideConnectionsCount: z.boolean().optional().openapi({
     description: '是否隱藏人脈數量',
     example: false
+  }),
+  professionalTitle: z.string().trim().max(80, '專業稱謂不可超過 80 字').optional().openapi({
+    description: '公開顯示的專業稱謂（傳空字串清空）',
+    example: '職涯諮詢師'
   }),
   customId: z.string()
     .min(3, 'Custom ID 至少 3 個字元')
@@ -645,6 +660,9 @@ const formattedUserResponseSchema = z.object({
     threads: z.string().nullable().openapi({
       description: 'Threads 帳號'
     }),
+    x: z.string().nullable().openapi({
+      description: 'X 個人檔案網址'
+    }),
     linkedin: z.string().nullable().openapi({
       description: 'LinkedIn 個人檔案網址或用戶名'
     }),
@@ -692,6 +710,18 @@ const formattedUserResponseSchema = z.object({
       description: '個人標語',
       example: '終身學習者,熱愛程式設計與教育'
     }),
+  professionalTitle: z.string().nullable().openapi({
+    description: '公開顯示的專業稱謂',
+    example: '職涯諮詢師'
+  }),
+  isEmailPublic: z.boolean().openapi({
+    description: '是否公開個人檔案的電子郵件',
+    example: false
+  }),
+  hideConnectionsCount: z.boolean().openapi({
+    description: '是否在公開個人檔案隱藏連結數',
+    example: false
+  }),
   referralSource: z.union([z.enum(REFERRAL_SOURCES), z.string()])
     .nullable()
     .openapi({
@@ -771,8 +801,18 @@ registry.register('FormattedUserResponse', formattedUserResponseSchema);
 // 單個用戶成功回應 schema
 export const userSuccessResponseSchema = apiSuccessResponseSchema(formattedUserResponseSchema);
 
-// 用戶列表分頁回應 schema
-export const usersListResponseSchema = paginatedApiResponseSchema(formattedUserResponseSchema);
+// 公開讀取入口不應回傳停用的社群欄位，包括舊版個人檔案與搜尋清單。
+const publicFormattedUserResponseSchema = z.object({
+  ...formattedUserResponseSchema.omit({ isEmailPublic: true }).shape,
+  contactList: formattedUserResponseSchema.shape.contactList.unwrap().omit({
+    facebook: true,
+    discord: true,
+    line: true
+  }).nullable().openapi({ description: '公開聯絡方式資訊' })
+}).openapi('PublicFormattedUserResponse', { description: '公開查詢的用戶資料' });
+
+export const publicUserSuccessResponseSchema = apiSuccessResponseSchema(publicFormattedUserResponseSchema);
+export const usersListResponseSchema = paginatedApiResponseSchema(publicFormattedUserResponseSchema);
 
 // 創建用戶成功回應 schema
 export const createUserResponseSchema = apiSuccessResponseSchema(

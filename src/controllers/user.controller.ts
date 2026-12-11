@@ -13,7 +13,8 @@ import {
   CreateUserRequest,
   UpdateUserRequest,
   SetCustomIdRequest,
-  UpdateUserWithAvatarRequest
+  UpdateUserWithAvatarRequest,
+  FormattedUserResponse
 } from '../types/user.types';
 import type {
   PreferencesQueryParams,
@@ -22,6 +23,7 @@ import type {
 import {
   createUserResponseSchema,
   userSuccessResponseSchema,
+  publicUserSuccessResponseSchema,
   usersListResponseSchema,
   updateUserResponseSchema,
   deleteUserResponseSchema,
@@ -38,13 +40,22 @@ import {
 } from '../validators/user.validators';
 import {
   NotFoundError,
-  BadRequestError
+  BadRequestError,
+  ForbiddenError
 } from '../middleware/error.middleware';
 import { asyncHandler } from '../middleware/error.middleware';
 import { setAuthCookie, clearAuthCookie, QUIZ_CLAIM_COOKIE_NAME, clearQuizClaimCookie } from '../utils/cookie-config';
 import { createSuccessResponse } from '../utils/response-helper';
 import { getUserIslandData } from '../services/user-island.service';
 import { permissionService } from '../services/auth/permission.service';
+
+function maskPrivateEmail(user: FormattedUserResponse): FormattedUserResponse {
+  return {
+    ...user,
+    email: null,
+    contactList: user.contactList ? { ...user.contactList, email: null } : null
+  };
+}
 
 /**
  * 取得所有用戶
@@ -129,7 +140,10 @@ export const getOneUser = asyncHandler(async (req: Request, res: Response) => {
   }
 
   // 驗證響應格式
-  const validatedResponse = userSuccessResponseSchema.parse(user);
+  const validatedResponse = publicUserSuccessResponseSchema.parse({
+    ...user,
+    data: maskPrivateEmail(user.data)
+  });
 
   res.json(validatedResponse);
 });
@@ -210,6 +224,10 @@ export const updateMe = asyncHandler(async (req: Request, res: Response) => {
 export const updateUser = asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
   const requestData = req.body as UpdateUserRequest;
+
+  if (requestData.isEmailPublic !== undefined && req.user?._id !== id) {
+    throw new ForbiddenError('只能變更自己的電子郵件公開設定');
+  }
 
   const result = await userService.updateUser(id, requestData);
 
@@ -333,7 +351,10 @@ export const getUserByCustomId = asyncHandler(async (req: Request, res: Response
   }
 
   // 驗證響應格式
-  const validatedResponse = userSuccessResponseSchema.parse(result);
+  const validatedResponse = publicUserSuccessResponseSchema.parse({
+    ...result,
+    data: maskPrivateEmail(result.data)
+  });
 
   res.json(validatedResponse);
 });
@@ -496,7 +517,11 @@ export const getUserProfile = asyncHandler(async (req: Request, res: Response) =
     commonCirclesCount = await getCommonCirclesCount(user.id, viewerIdNum);
   }
 
-  res.json({
+  const publicEmail = user.is_email_public && user.is_open_profile && user.is_active !== false
+    ? user.contacts?.email || null
+    : null;
+
+  res.set('Cache-Control', 'no-store').json({
     success: true,
     data: {
       id: user.external_id ?? '',
@@ -504,17 +529,17 @@ export const getUserProfile = asyncHandler(async (req: Request, res: Response) =
       customId: user.custom_id ?? null,
       photoURL: user.contacts?.photo_url ?? null,
       headline: user.personal_slogan ?? null,
+      professionalTitle: user.professional_title ?? null,
       educationStage: user.education_stage ?? null,
       recentPracticeCount,
       commonCirclesCount,
       hideConnectionsCount,
+      publicEmail,
       connectionsCount: hideConnectionsCount ? null : connectionsCount,
       contactList: {
         instagram: user.contacts?.ig ?? null,
-        discord: user.contacts?.discord ?? null,
-        line: user.contacts?.line ?? null,
-        facebook: user.contacts?.fb ?? null,
         threads: user.contacts?.threads ?? null,
+        x: user.contacts?.x ?? null,
         linkedin: user.contacts?.linkedin ?? null,
         github: user.contacts?.github ?? null,
         website: user.contacts?.website ?? null

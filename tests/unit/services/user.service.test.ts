@@ -148,6 +148,7 @@ describe('User Service', () => {
     fb: null,
     // New fields added to contacts table
     threads: null,
+    x: null,
     linkedin: null,
     github: null,
     website: null,

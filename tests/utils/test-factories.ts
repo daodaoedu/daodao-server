@@ -48,11 +48,13 @@ export const createTestUser = (overrides: Partial<any> = {}) => {
     // New fields added to users table
     professional_field: overrides.professional_field || null,
     personal_slogan: overrides.personal_slogan || null,
+    professional_title: overrides.professional_title ?? null,
     referral_source: overrides.referral_source || null,
     // Activity stats are in user_activity_stats table, linked via activity_stats_id
     activity_stats_id: overrides.activity_stats_id || null,
     custom_position: overrides.custom_position || null,
     hide_connections_count: overrides.hide_connections_count ?? false,
+    is_email_public: overrides.is_email_public ?? false,
     last_lighthouse_organization_id: overrides.last_lighthouse_organization_id ?? null,
     ...overrides
   };
@@ -74,6 +76,7 @@ export const createTestUserWithRelations = (overrides: Partial<any> = {}) => {
     fb: null,
     // New fields added to contacts table
     threads: null,
+    x: null,
     linkedin: null,
     github: null,
     website: null

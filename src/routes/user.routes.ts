@@ -22,6 +22,7 @@ import {
   getUserParamsSchema,
   getUserQuerySchema,
   userSuccessResponseSchema,
+  publicUserSuccessResponseSchema,
   usersListResponseSchema,
   createUserResponseSchema,
   updateUserResponseSchema,
@@ -218,6 +219,9 @@ registry.registerPath({
               contactList: { type: 'string', description: '聯絡資訊 (JSON 字串)' },
               professionalField: { type: 'string', description: '專業領域 (JSON 字串)' },
               personalSlogan: { type: 'string', description: '個人標語' },
+              professionalTitle: { type: 'string', maxLength: 80, description: '專業稱謂（傳空字串清空）' },
+              isEmailPublic: { type: 'boolean', description: '是否公開個人檔案的電子郵件' },
+              hideConnectionsCount: { type: 'boolean', description: '是否在公開個人檔案隱藏連結數' },
               referralSource: { type: 'string', description: '資訊來源' },
               customId: { type: 'string', description: '自訂 ID' }
             }
@@ -349,7 +353,7 @@ registry.registerPath({
       description: '成功獲取用戶資料',
       content: {
         'application/json': {
-          schema: userSuccessResponseSchema
+          schema: publicUserSuccessResponseSchema
         }
       }
     },
@@ -733,17 +737,17 @@ registry.registerPath({
               customId: z.string().nullable(),
               photoURL: z.string().nullable(),
               headline: z.string().nullable(),
+              professionalTitle: z.string().nullable(),
               educationStage: z.string().nullable(),
               recentPracticeCount: z.number(),
               commonCirclesCount: z.number().nullable(),
               hideConnectionsCount: z.boolean(),
+              publicEmail: z.string().nullable().describe('使用者同意公開的電子郵件'),
               connectionsCount: z.number().nullable(),
               contactList: z.object({
                 instagram: z.string().nullable(),
-                discord: z.string().nullable(),
-                line: z.string().nullable(),
-                facebook: z.string().nullable(),
                 threads: z.string().nullable(),
+                x: z.string().nullable(),
                 linkedin: z.string().nullable(),
                 github: z.string().nullable(),
                 website: z.string().nullable()
@@ -828,7 +832,7 @@ registry.registerPath({
       description: '成功獲取用戶資料',
       content: {
         'application/json': {
-          schema: userSuccessResponseSchema
+          schema: publicUserSuccessResponseSchema
         }
       }
     },
