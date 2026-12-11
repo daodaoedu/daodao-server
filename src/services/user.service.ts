@@ -244,6 +244,7 @@ interface PrismaUserWithRelations {
   is_open_location?: boolean | null;
   is_open_profile?: boolean | null;
   hide_connections_count?: boolean | null;
+  is_email_public?: boolean;
   tag_list?: string[];
   education_stage?: string | null;
   created_at?: Date | null;
@@ -441,6 +442,7 @@ const formatUserResponse = async (
     personalSlogan: user.personal_slogan || null,
     professionalTitle: user.professional_title ?? null,
     hideConnectionsCount: user.hide_connections_count ?? false,
+    isEmailPublic: user.is_email_public ?? false,
     referralSource: user.referral_source || null,
 
     // 活躍狀態統計（透過關聯）
@@ -1200,6 +1202,7 @@ const updateUser = async (externalId: string, userData: UpdateUserRequest): Prom
       personalSlogan,
       referralSource,
       hideConnectionsCount,
+      isEmailPublic,
       interestList,
       customId
     } = userData;
@@ -1322,6 +1325,7 @@ const updateUser = async (externalId: string, userData: UpdateUserRequest): Prom
         professional_title: emptyToNull(professionalTitle),
         referral_source: referralSource,
         hide_connections_count: hideConnectionsCount,
+        is_email_public: isEmailPublic,
 
         // customId 更新
         ...customIdData,

@@ -131,6 +131,7 @@ export interface UpdateUserRequest {
   personalSlogan?: string;
   referralSource?: ReferralSource | string; // 允許自定義輸入
   hideConnectionsCount?: boolean;
+  isEmailPublic?: boolean;
 }
 
 // 用戶更新請求介面（含頭像檔案）
@@ -160,6 +161,7 @@ export interface FormattedUserResponse {
   name: string | null; // nickname
   professionalTitle: string | null;
   hideConnectionsCount: boolean;
+  isEmailPublic: boolean;
   gender: 'male' | 'female' | 'other' | null;
   email: string | null;
   photoURL: string | null;

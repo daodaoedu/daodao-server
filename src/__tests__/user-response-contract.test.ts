@@ -46,6 +46,7 @@ const mockUser = {
   personalSlogan: null,
   professionalTitle: '職涯諮詢師',
   hideConnectionsCount: true,
+  isEmailPublic: false,
   referralSource: sensitiveReferralSource,
   lastLoginAt: '2024-01-20T08:30:00.000Z',
   lastActiveAt: '2024-01-20T14:25:00.000Z',
@@ -90,6 +91,12 @@ jest.mock('../services/user.service', () => ({
   getCommonCirclesCount: jest.fn().mockResolvedValue(0),
   getUserConnectionsCount: jest.fn().mockResolvedValue(0)
 }));
+const findProfile = jest.fn();
+
+jest.mock('../services/database/prisma.service', () => ({
+  prisma: { users: { findFirst: findProfile } }
+}));
+
 jest.mock('../services/practice.service', () => ({
   getRecentPracticeCount: jest.fn().mockResolvedValue(0)
 }));
@@ -195,6 +202,7 @@ describe('authenticated self-view (GET /users/me)', () => {
     expect(res.body.data.email).toBe(sensitiveEmail);
     expect(res.body.data.loginCount).toBe(42);
     expect(res.body.data.hideConnectionsCount).toBe(true);
+    expect(res.body.data.isEmailPublic).toBe(false);
     expect(res.body.data.contactList).toMatchObject({
       facebook: 'legacy-facebook',
       discord: 'legacy-discord',
@@ -216,6 +224,7 @@ describe('public profile (GET /users/:id)', () => {
     const res = await request(app).get('/api/v1/users/123e4567-e89b-12d3-a456-426614174000').expect(200);
     expect(() => publicUserSuccessResponseSchema.parse(res.body)).not.toThrow();
     expect(res.body.data.id).toBe('test-uuid-001');
+    expect(res.text).not.toContain(sensitiveEmail);
   });
 
   it('returns 404 for a nonexistent user', async () => {
@@ -243,6 +252,34 @@ describe('public contact data', () => {
     expect(contactList).not.toHaveProperty('discord');
     expect(contactList).not.toHaveProperty('line');
     expect(contactList.x).toBe('https://x.com/testuser');
+    expect(res.text).not.toContain(sensitiveEmail);
+  });
+});
+
+describe('public profile email visibility', () => {
+  it.each([
+    [false, true, true, sensitiveEmail, null],
+    [true, true, true, sensitiveEmail, sensitiveEmail],
+    [true, false, true, sensitiveEmail, null],
+    [true, true, false, sensitiveEmail, null],
+    [true, true, true, null, null]
+  ])('returns only an opted-in address (%s, %s, %s, %s)', async (
+    isEmailPublic, isOpenProfile, isActive, email, expected
+  ) => {
+    findProfile.mockResolvedValueOnce({
+      id: 24,
+      external_id: 'test-uuid-001',
+      is_email_public: isEmailPublic,
+      is_open_profile: isOpenProfile,
+      is_active: isActive,
+      contacts: { email }
+    });
+
+    const res = await request(app).get('/api/v1/users/profile/testuser').expect(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body.data.publicEmail).toBe(expected);
+    expect(res.body.data.contactList).not.toHaveProperty('email');
+    if (expected === null) expect(res.text).not.toContain(sensitiveEmail);
   });
 });
 

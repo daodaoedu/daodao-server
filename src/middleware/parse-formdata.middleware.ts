@@ -18,6 +18,7 @@ const BOOLEAN_FIELDS = [
   'isOpenProfile',
   'isSubscribeEmail',
   'hideConnectionsCount',
+  'isEmailPublic',
 ];
 
 /**

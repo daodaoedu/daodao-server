@@ -395,6 +395,10 @@ export const updateUserSchema = z.object({
   professionalField: professionalFieldSchema,
   personalSlogan: personalSloganSchema,
   referralSource: referralSourceSchema,
+  isEmailPublic: z.boolean().optional().openapi({
+    description: '是否公開個人檔案的電子郵件',
+    example: false
+  }),
   hideConnectionsCount: z.boolean().optional().openapi({
     description: '是否隱藏人脈數量',
     example: false
@@ -710,6 +714,10 @@ const formattedUserResponseSchema = z.object({
     description: '公開顯示的專業稱謂',
     example: '職涯諮詢師'
   }),
+  isEmailPublic: z.boolean().openapi({
+    description: '是否公開個人檔案的電子郵件',
+    example: false
+  }),
   hideConnectionsCount: z.boolean().openapi({
     description: '是否在公開個人檔案隱藏連結數',
     example: false
@@ -795,7 +803,7 @@ export const userSuccessResponseSchema = apiSuccessResponseSchema(formattedUserR
 
 // 公開讀取入口不應回傳停用的社群欄位，包括舊版個人檔案與搜尋清單。
 const publicFormattedUserResponseSchema = z.object({
-  ...formattedUserResponseSchema.shape,
+  ...formattedUserResponseSchema.omit({ isEmailPublic: true }).shape,
   contactList: formattedUserResponseSchema.shape.contactList.unwrap().omit({
     facebook: true,
     discord: true,

@@ -220,6 +220,7 @@ registry.registerPath({
               professionalField: { type: 'string', description: '專業領域 (JSON 字串)' },
               personalSlogan: { type: 'string', description: '個人標語' },
               professionalTitle: { type: 'string', maxLength: 80, description: '專業稱謂（傳空字串清空）' },
+              isEmailPublic: { type: 'boolean', description: '是否公開個人檔案的電子郵件' },
               hideConnectionsCount: { type: 'boolean', description: '是否在公開個人檔案隱藏連結數' },
               referralSource: { type: 'string', description: '資訊來源' },
               customId: { type: 'string', description: '自訂 ID' }
@@ -741,6 +742,7 @@ registry.registerPath({
               recentPracticeCount: z.number(),
               commonCirclesCount: z.number().nullable(),
               hideConnectionsCount: z.boolean(),
+              publicEmail: z.string().nullable().describe('使用者同意公開的電子郵件'),
               connectionsCount: z.number().nullable(),
               contactList: z.object({
                 instagram: z.string().nullable(),

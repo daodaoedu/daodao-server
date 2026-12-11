@@ -17164,6 +17164,11 @@
             "maxLength": 80,
             "description": "公開顯示的專業稱謂（傳空字串清空）",
             "example": "職涯諮詢師"
+          },
+          "isEmailPublic": {
+            "type": "boolean",
+            "description": "是否公開個人檔案的電子郵件",
+            "example": false
           }
         },
         "description": "更新用戶請求"
@@ -17705,6 +17710,11 @@
             "type": "boolean",
             "description": "是否在公開個人檔案隱藏連結數",
             "example": false
+          },
+          "isEmailPublic": {
+            "type": "boolean",
+            "description": "是否公開個人檔案的電子郵件",
+            "example": false
           }
         },
         "required": [
@@ -17745,7 +17755,8 @@
           "profileViews",
           "latestQuizResult",
           "createdDate",
-          "updatedDate"
+          "updatedDate",
+          "isEmailPublic"
         ],
         "description": "格式化的用戶資料"
       },
@@ -106910,6 +106921,10 @@
                   "hideConnectionsCount": {
                     "type": "boolean",
                     "description": "是否在公開個人檔案隱藏連結數"
+                  },
+                  "isEmailPublic": {
+                    "type": "boolean",
+                    "description": "是否公開個人檔案的電子郵件"
                   }
                 }
               }
@@ -108646,6 +108661,11 @@
                         "professionalTitle": {
                           "type": "string",
                           "nullable": true
+                        },
+                        "publicEmail": {
+                          "type": "string",
+                          "nullable": true,
+                          "description": "使用者同意公開的電子郵件"
                         }
                       },
                       "required": [
@@ -108660,7 +108680,8 @@
                         "commonCirclesCount",
                         "hideConnectionsCount",
                         "connectionsCount",
-                        "contactList"
+                        "contactList",
+                        "publicEmail"
                       ]
                     },
                     "timestamp": {

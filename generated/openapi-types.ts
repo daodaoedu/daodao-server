@@ -43898,6 +43898,8 @@ export interface paths {
                         professionalTitle?: string;
                         /** @description 是否在公開個人檔案隱藏連結數 */
                         hideConnectionsCount?: boolean;
+                        /** @description 是否公開個人檔案的電子郵件 */
+                        isEmailPublic?: boolean;
                     };
                     "application/json": components["schemas"]["UpdateUserRequest"];
                 };
@@ -45084,6 +45086,8 @@ export interface paths {
                                     x: string | null;
                                 };
                                 professionalTitle: string | null;
+                                /** @description 使用者同意公開的電子郵件 */
+                                publicEmail: string | null;
                             };
                             timestamp: string;
                         };
@@ -56619,6 +56623,11 @@ export interface components {
              * @example 職涯諮詢師
              */
             professionalTitle?: string;
+            /**
+             * @description 是否公開個人檔案的電子郵件
+             * @example false
+             */
+            isEmailPublic?: boolean;
         };
         /** @description 格式化的用戶資料 */
         FormattedUserResponse: {
@@ -56952,6 +56961,11 @@ export interface components {
              * @example false
              */
             hideConnectionsCount: boolean;
+            /**
+             * @description 是否公開個人檔案的電子郵件
+             * @example false
+             */
+            isEmailPublic: boolean;
         };
         /** @description 公開查詢的用戶資料 */
         PublicFormattedUserResponse: {
