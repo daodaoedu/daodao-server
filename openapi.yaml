@@ -11968,6 +11968,16 @@ components:
           type: string
           description: GitHub 帳號或網址（傳空字串清空）
           example: johndoe
+        x:
+          anyOf:
+            - type: string
+              maxLength: 2048
+              format: uri
+            - type: string
+              enum:
+                - ''
+          description: X 個人檔案網址（傳空字串清空）
+          example: https://x.com/john_doe
       description: 用戶聯絡資訊
     CreateUserRequest:
       type: object
@@ -12438,6 +12448,11 @@ components:
             - my_custom_id
             - user123
             - john_doe
+        professionalTitle:
+          type: string
+          maxLength: 80
+          description: 公開顯示的專業稱謂（傳空字串清空）
+          example: 職涯諮詢師
       description: 更新用戶請求
     FormattedUserResponse:
       type: object
@@ -12694,6 +12709,10 @@ components:
               type: string
               nullable: true
               description: GitHub 帳號或網址
+            x:
+              type: string
+              nullable: true
+              description: X 個人檔案網址
           required:
             - email
             - photoURL
@@ -12706,6 +12725,7 @@ components:
             - linkedin
             - website
             - github
+            - x
           description: 聯絡方式資訊
         customId:
           type: string
@@ -12835,6 +12855,15 @@ components:
           format: date-time
           description: 最後更新時間
           example: '2024-01-20T14:25:00.000Z'
+        professionalTitle:
+          type: string
+          nullable: true
+          description: 公開顯示的專業稱謂
+          example: 職涯諮詢師
+        hideConnectionsCount:
+          type: boolean
+          description: 是否在公開個人檔案隱藏連結數
+          example: false
       required:
         - id
         - name
@@ -12872,6 +12901,8 @@ components:
         - latestQuizResult
         - createdDate
         - updatedDate
+        - professionalTitle
+        - hideConnectionsCount
       description: 格式化的用戶資料
     CreateWish:
       type: object
@@ -17488,6 +17519,441 @@ components:
       required:
         - nextIntent
       description: The main response data
+    PublicFormattedUserResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 用戶 UUID
+          example: 123e4567-e89b-12d3-a456-426614174000
+        name:
+          type: string
+          nullable: true
+          description: 用戶姓名
+          example: 王小明
+        email:
+          type: string
+          nullable: true
+          format: email
+          description: 電子郵件地址
+          example: wang.xiaoming@example.com
+        photoURL:
+          type: string
+          nullable: true
+          format: uri
+          description: 個人大頭照 URL
+          example: https://example.com/avatar/wang.jpg
+        gender:
+          type: string
+          nullable: true
+          enum:
+            - male
+            - female
+            - other
+            - null
+          description: 性別
+          example: male
+        birthDay:
+          type: string
+          nullable: true
+          description: 出生日期
+          example: '1995-06-15'
+        educationStage:
+          type: string
+          nullable: true
+          enum:
+            - elementary
+            - junior_high
+            - high
+            - associate
+            - university
+            - master
+            - doctorate
+            - other
+            - null
+          description: 教育階段
+          example: university
+        isOpenLocation:
+          type: boolean
+          description: 是否公開位置資訊
+          example: true
+        isOpenProfile:
+          type: boolean
+          description: 是否公開個人資料
+          example: true
+        isSubscribeEmail:
+          type: boolean
+          description: 是否訂閱電子郵件
+          example: true
+        location:
+          type: string
+          nullable: true
+          description: 地區代碼
+          example: taipei_city
+        locationNameZh:
+          type: string
+          nullable: true
+          description: 地區顯示名稱（繁體中文）
+          example: 台北市, 台灣
+        locationNameEn:
+          type: string
+          nullable: true
+          description: 地區顯示名稱（英文）
+          example: Taipei City, Taiwan
+        selfIntroduction:
+          type: string
+          nullable: true
+          description: 自我介紹
+          example: 我是一名前端工程師，熱愛學習新技術
+        share:
+          anyOf:
+            - type: string
+            - type: array
+              items:
+                type: string
+            - nullable: true
+          description: 分享內容
+          example: 我的學習筆記
+        wantToDoList:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: 想做的事情清單
+          example:
+            - 學習 React
+            - 開發個人網站
+        tagList:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: 標籤清單
+          example:
+            - JavaScript
+            - React
+            - 前端開發
+        interestList:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: 興趣清單
+          example:
+            - 程式設計
+            - 人工智慧
+        preferences:
+          type: object
+          nullable: true
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: 選項名稱
+                value:
+                  type: string
+                  description: 選項值
+              required:
+                - name
+                - value
+          description: 個人偏好設定
+          example:
+            learningStyle:
+              - name: 實作導向
+                value: hands_on
+              - name: 理論學習
+                value: theoretical
+            contentType:
+              - name: 影片教學
+                value: video
+        role:
+          type: integer
+          nullable: true
+          description: 角色 ID
+          example: 2
+        positionList:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: 角色清單
+          example:
+            - normal_student
+            - educator
+          examples:
+            - - normal_student
+              - educator
+            - - experimental_educator
+            - - parents
+              - other
+        basicInfo:
+          type: object
+          nullable: true
+          properties:
+            selfIntroduction:
+              type: string
+              nullable: true
+              description: 自我介紹
+              example: 我是一名前端工程師，熱愛學習新技術
+            shareList:
+              anyOf:
+                - type: string
+                - type: array
+                  items:
+                    type: string
+                - nullable: true
+              description: 分享內容
+              example: 我的學習筆記
+            wantToDoList:
+              type: array
+              nullable: true
+              items:
+                type: string
+              description: 想做的事情清單
+              example:
+                - 學習 React
+                - 開發個人網站
+          required:
+            - selfIntroduction
+            - shareList
+            - wantToDoList
+          description: 基本資訊物件
+        contactList:
+          type: object
+          nullable: true
+          properties:
+            email:
+              type: string
+              nullable: true
+              format: email
+              description: 聯絡用電子郵件
+              example: contact@example.com
+            photoURL:
+              type: string
+              nullable: true
+              format: uri
+              description: 頭像 URL
+            isSubscribeEmail:
+              type: boolean
+              nullable: true
+              description: 是否訂閱電子郵件
+            instagram:
+              type: string
+              nullable: true
+              description: Instagram 帳號
+            threads:
+              type: string
+              nullable: true
+              description: Threads 帳號
+            x:
+              type: string
+              nullable: true
+              description: X 個人檔案網址
+            linkedin:
+              type: string
+              nullable: true
+              description: LinkedIn 個人檔案網址或用戶名
+            website:
+              type: string
+              nullable: true
+              format: uri
+              description: 個人網站網址
+            github:
+              type: string
+              nullable: true
+              description: GitHub 帳號或網址
+          required:
+            - email
+            - photoURL
+            - isSubscribeEmail
+            - instagram
+            - threads
+            - x
+            - linkedin
+            - website
+            - github
+          description: 公開聯絡方式資訊
+        customId:
+          type: string
+          nullable: true
+          description: 用戶自訂 ID
+          example: my_custom_id
+          examples:
+            - my_custom_id
+            - user123
+            - john_doe
+        customIdVerified:
+          type: boolean
+          nullable: true
+          description: 自訂 ID 是否已驗證
+          example: true
+        customIdCreatedAt:
+          type: string
+          nullable: true
+          format: date-time
+          description: 自訂 ID 建立時間
+          example: '2024-01-15T10:30:00.000Z'
+        professionalField:
+          type: array
+          nullable: true
+          items:
+            type: string
+            enum:
+              - technology_ict
+              - business_management
+              - arts_creative_design
+              - science_research
+              - engineering_manufacturing
+              - health_medicine
+              - education_learning
+              - social_sciences
+              - languages
+              - law
+              - customer_service_hospitality
+              - agriculture_environmental_sciences
+              - others
+          description: 專業領域分類 (陣列)
+          example:
+            - technology_ict
+        personalSlogan:
+          type: string
+          nullable: true
+          description: 個人標語
+          example: 終身學習者,熱愛程式設計與教育
+        professionalTitle:
+          type: string
+          nullable: true
+          description: 公開顯示的專業稱謂
+          example: 職涯諮詢師
+        hideConnectionsCount:
+          type: boolean
+          description: 是否在公開個人檔案隱藏連結數
+          example: false
+        referralSource:
+          anyOf:
+            - type: string
+              enum:
+                - instagram
+                - facebook
+                - discord
+                - linkedin
+                - friend_referral
+                - others
+            - type: string
+            - nullable: true
+          description: 資訊來源
+          example: instagram
+          examples:
+            - instagram
+            - friend_referral
+        lastLoginAt:
+          type: string
+          nullable: true
+          format: date-time
+          description: 最後登入時間
+          example: '2024-01-20T08:30:00.000Z'
+        lastActiveAt:
+          type: string
+          nullable: true
+          format: date-time
+          description: 最後活動時間（任何操作）
+          example: '2024-01-20T14:25:00.000Z'
+        loginCount:
+          type: integer
+          description: 總登入次數
+          example: 42
+        profileViews:
+          type: integer
+          description: 個人檔案被查看次數
+          example: 128
+        latestQuizResult:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+              description: 測驗結果 ID
+              example: 1
+            resultType:
+              type: string
+              description: 測驗結果類型 (L/C/A/D/O)
+              example: A
+            scores:
+              type: object
+              additionalProperties:
+                type: number
+              description: 五個維度的分數
+              example:
+                L: 10
+                C: 8
+                A: 12
+                D: 6
+                O: 9
+            completedAt:
+              type: string
+              format: date-time
+              description: 測驗完成時間
+              example: '2024-01-20T14:30:00.000Z'
+          required:
+            - id
+            - resultType
+            - scores
+            - completedAt
+          description: 最新測驗結果（如果有的話）
+        createdDate:
+          type: string
+          format: date-time
+          description: 建立時間
+          example: '2024-01-15T10:30:00.000Z'
+        updatedDate:
+          type: string
+          format: date-time
+          description: 最後更新時間
+          example: '2024-01-20T14:25:00.000Z'
+      required:
+        - id
+        - name
+        - email
+        - photoURL
+        - gender
+        - birthDay
+        - educationStage
+        - isOpenLocation
+        - isOpenProfile
+        - isSubscribeEmail
+        - location
+        - locationNameZh
+        - locationNameEn
+        - selfIntroduction
+        - share
+        - wantToDoList
+        - tagList
+        - interestList
+        - preferences
+        - role
+        - positionList
+        - basicInfo
+        - contactList
+        - customId
+        - customIdVerified
+        - customIdCreatedAt
+        - professionalField
+        - personalSlogan
+        - professionalTitle
+        - hideConnectionsCount
+        - referralSource
+        - lastLoginAt
+        - lastActiveAt
+        - loginCount
+        - profileViews
+        - latestQuizResult
+        - createdDate
+        - updatedDate
+      description: 公開查詢的用戶資料
   parameters: {}
 paths:
   /api/v1/activities:
@@ -69443,7 +69909,7 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/FormattedUserResponse'
+                      $ref: '#/components/schemas/PublicFormattedUserResponse'
                     description: Array of paginated data items
                   pagination:
                     type: object
@@ -69588,7 +70054,7 @@ paths:
                     type: object
                     properties:
                       user:
-                        $ref: '#/components/schemas/FormattedUserResponse'
+                        $ref: '#/components/schemas/PublicFormattedUserResponse'
                       token:
                         type: string
                         description: JWT 認證 token
@@ -69943,6 +70409,13 @@ paths:
                 customId:
                   type: string
                   description: 自訂 ID
+                professionalTitle:
+                  type: string
+                  maxLength: 80
+                  description: 專業稱謂（傳空字串清空）
+                hideConnectionsCount:
+                  type: boolean
+                  description: 是否在公開個人檔案隱藏連結數
           application/json:
             schema:
               $ref: '#/components/schemas/UpdateUserRequest'
@@ -70223,7 +70696,7 @@ paths:
                     description: Indicates successful API response
                   data:
                     allOf:
-                      - $ref: '#/components/schemas/FormattedUserResponse'
+                      - $ref: '#/components/schemas/PublicFormattedUserResponse'
                       - description: The main response data
                   timestamp:
                     type: string
@@ -71030,15 +71503,6 @@ paths:
                           instagram:
                             type: string
                             nullable: true
-                          discord:
-                            type: string
-                            nullable: true
-                          line:
-                            type: string
-                            nullable: true
-                          facebook:
-                            type: string
-                            nullable: true
                           threads:
                             type: string
                             nullable: true
@@ -71051,15 +71515,19 @@ paths:
                           website:
                             type: string
                             nullable: true
+                          x:
+                            type: string
+                            nullable: true
                         required:
                           - instagram
-                          - discord
-                          - line
-                          - facebook
                           - threads
                           - linkedin
                           - github
                           - website
+                          - x
+                      professionalTitle:
+                        type: string
+                        nullable: true
                     required:
                       - id
                       - name
@@ -71072,6 +71540,7 @@ paths:
                       - hideConnectionsCount
                       - connectionsCount
                       - contactList
+                      - professionalTitle
                   timestamp:
                     type: string
                 required:
@@ -71200,7 +71669,7 @@ paths:
                     description: Indicates successful API response
                   data:
                     allOf:
-                      - $ref: '#/components/schemas/FormattedUserResponse'
+                      - $ref: '#/components/schemas/PublicFormattedUserResponse'
                       - description: The main response data
                   timestamp:
                     type: string
@@ -71293,7 +71762,7 @@ paths:
                     description: Indicates successful API response
                   data:
                     allOf:
-                      - $ref: '#/components/schemas/FormattedUserResponse'
+                      - $ref: '#/components/schemas/PublicFormattedUserResponse'
                       - description: The main response data
                   timestamp:
                     type: string

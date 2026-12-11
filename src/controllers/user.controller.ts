@@ -22,6 +22,7 @@ import type {
 import {
   createUserResponseSchema,
   userSuccessResponseSchema,
+  publicUserSuccessResponseSchema,
   usersListResponseSchema,
   updateUserResponseSchema,
   deleteUserResponseSchema,
@@ -129,7 +130,7 @@ export const getOneUser = asyncHandler(async (req: Request, res: Response) => {
   }
 
   // 驗證響應格式
-  const validatedResponse = userSuccessResponseSchema.parse(user);
+  const validatedResponse = publicUserSuccessResponseSchema.parse(user);
 
   res.json(validatedResponse);
 });
@@ -333,7 +334,7 @@ export const getUserByCustomId = asyncHandler(async (req: Request, res: Response
   }
 
   // 驗證響應格式
-  const validatedResponse = userSuccessResponseSchema.parse(result);
+  const validatedResponse = publicUserSuccessResponseSchema.parse(result);
 
   res.json(validatedResponse);
 });
@@ -504,6 +505,7 @@ export const getUserProfile = asyncHandler(async (req: Request, res: Response) =
       customId: user.custom_id ?? null,
       photoURL: user.contacts?.photo_url ?? null,
       headline: user.personal_slogan ?? null,
+      professionalTitle: user.professional_title ?? null,
       educationStage: user.education_stage ?? null,
       recentPracticeCount,
       commonCirclesCount,
@@ -511,10 +513,8 @@ export const getUserProfile = asyncHandler(async (req: Request, res: Response) =
       connectionsCount: hideConnectionsCount ? null : connectionsCount,
       contactList: {
         instagram: user.contacts?.ig ?? null,
-        discord: user.contacts?.discord ?? null,
-        line: user.contacts?.line ?? null,
-        facebook: user.contacts?.fb ?? null,
         threads: user.contacts?.threads ?? null,
+        x: user.contacts?.x ?? null,
         linkedin: user.contacts?.linkedin ?? null,
         github: user.contacts?.github ?? null,
         website: user.contacts?.website ?? null

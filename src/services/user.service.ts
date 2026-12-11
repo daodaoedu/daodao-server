@@ -243,6 +243,7 @@ interface PrismaUserWithRelations {
   birth_date?: Date | null;
   is_open_location?: boolean | null;
   is_open_profile?: boolean | null;
+  hide_connections_count?: boolean | null;
   tag_list?: string[];
   education_stage?: string | null;
   created_at?: Date | null;
@@ -252,6 +253,7 @@ interface PrismaUserWithRelations {
   custom_id_created_at?: Date | null;
   professional_field?: string | null;
   personal_slogan?: string | null;
+  professional_title?: string | null;
   referral_source?: string | null;
   // 活躍狀態統計（透過關聯）
   user_activity_stats?: {
@@ -284,6 +286,7 @@ interface PrismaUserWithRelations {
     line?: string | null;
     fb?: string | null;
     threads?: string | null;
+    x?: string | null;
     linkedin?: string | null;
     website?: string | null;
     github?: string | null;
@@ -416,6 +419,7 @@ const formatUserResponse = async (
       line: user.contacts?.line || null,
       facebook: user.contacts?.fb || null,
       threads: user.contacts?.threads || null,
+      x: user.contacts?.x ?? null,
       linkedin: user.contacts?.linkedin || null,
       website: user.contacts?.website || null,
       github: user.contacts?.github || null
@@ -435,6 +439,8 @@ const formatUserResponse = async (
     // 新增欄位
     professionalField,
     personalSlogan: user.personal_slogan || null,
+    professionalTitle: user.professional_title ?? null,
+    hideConnectionsCount: user.hide_connections_count ?? false,
     referralSource: user.referral_source || null,
 
     // 活躍狀態統計（透過關聯）
@@ -954,6 +960,7 @@ const createUser = async (
         line: contactList?.line,
         fb: contactList?.facebook,
         threads: contactList?.threads,
+        x: emptyToNull(contactList?.x),
         linkedin: contactList?.linkedin,
         website: contactList?.website,
         github: contactList?.github
@@ -1173,6 +1180,7 @@ const updateUser = async (externalId: string, userData: UpdateUserRequest): Prom
     const {
       name: nickname,
       photoURL,
+      professionalTitle,
       gender,
       birthDay,
       contactList,
@@ -1269,6 +1277,7 @@ const updateUser = async (externalId: string, userData: UpdateUserRequest): Prom
         contactData.line = emptyToNull(contactList.line);
         contactData.fb = emptyToNull(contactList.facebook);
         contactData.threads = emptyToNull(contactList.threads);
+        contactData.x = emptyToNull(contactList.x);
         contactData.linkedin = emptyToNull(contactList.linkedin);
         contactData.website = emptyToNull(contactList.website);
         contactData.github = emptyToNull(contactList.github);
@@ -1310,6 +1319,7 @@ const updateUser = async (externalId: string, userData: UpdateUserRequest): Prom
 
         // 新增欄位
         personal_slogan: personalSlogan,
+        professional_title: emptyToNull(professionalTitle),
         referral_source: referralSource,
         hide_connections_count: hideConnectionsCount,
 
