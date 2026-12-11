@@ -170,3 +170,6 @@ export function createLighthouseMcpRouter(env: NodeJS.ProcessEnv = process.env):
 
   return router;
 }
+
+// Keep a stable router mount while leaving the endpoints absent outside configured dev.
+export default createLighthouseMcpRouter() ?? Router();

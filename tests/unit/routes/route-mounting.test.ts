@@ -150,6 +150,12 @@ describe('route mounting', () => {
     });
   });
 
+  it('keeps the Lighthouse MCP endpoints absent without a dev client secret', async () => {
+    const res = await request(app).post('/api/v1/lighthouse-mcp/grants')
+      .send({ code: 'x'.repeat(43), transactionId: 'y'.repeat(43) });
+    expect(res.status).toBe(404);
+  });
+
   it('src/routes 沒有 router 彙整檔 index.ts（從未掛載的舊彙整 router，daodao#298）', () => {
     expect(fs.existsSync(path.join(ROUTES_DIR, 'index.ts'))).toBe(false);
   });
