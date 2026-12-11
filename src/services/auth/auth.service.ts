@@ -8,6 +8,8 @@ import { Prisma } from '../../../generated/prisma';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { jwtService } from '../jwt.service';
+import { sessionValidityService } from './session-validity.service';
+import { extendTempUserExpiry, tempUserExpiresAt } from './temp-user-expiry.service';
 import {
   UnauthorizedError,
   NotFoundError,
@@ -137,6 +139,9 @@ export const findOrCreateTempUser = async (profile: {
         throw error;
       }
     }
+  } else {
+    // 既有臨時帳號再次登入：到期時間延長為 30 天後（daodao-storage#103）
+    await extendTempUserExpiry(tempUser.id);
   }
 
   return createSuccessResponse({ user: tempUser, isNewUser });
@@ -207,7 +212,7 @@ export const findOrCreateTempUserFromApple = async (profile: {
       if (!existingByEmail.apple_id) {
         tempUser = await prisma.temp_users.update({
           where: { id: existingByEmail.id },
-          data: { apple_id: appleId }
+          data: { apple_id: appleId, expires_at: tempUserExpiresAt() }
         });
       } else {
         throw new ConflictError('此電子郵件已被使用');
@@ -241,6 +246,9 @@ export const findOrCreateTempUserFromApple = async (profile: {
         }
       }
     }
+  } else {
+    // 既有臨時帳號再次登入：到期時間延長為 30 天後（daodao-storage#103）
+    await extendTempUserExpiry(tempUser.id);
   }
 
   return createSuccessResponse(tempUser);
@@ -603,6 +611,9 @@ export const setUserActiveStatus = async (userId: number, isActive: boolean): Pr
       updated_at: new Date()
     }
   });
+
+  // 立即覆寫登入狀態快取，停用後既有 token 馬上失效
+  await sessionValidityService.updateCachedUserStatus(userId, isActive);
 
   return createSuccessResponse({ success: true });
 };

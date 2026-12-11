@@ -21,6 +21,20 @@ jest.mock('@/services/database/redis.service', () => {
   return { __esModule: true, default: redis, redis, redisDisconnect: jest.fn() };
 });
 
+// Login session state (logout revocation list + account active status) reads
+// Redis and the users table on every authenticated request. Route tests sign
+// tokens for fixture users without modelling that state, so default to
+// "signed-in, active, not revoked". Tests of session revocation must
+// `jest.unmock` this module and supply Redis/Prisma fixtures.
+jest.mock('@/services/auth/session-validity.service', () => {
+  const service = {
+    assertSessionActive: async (): Promise<void> => undefined,
+    revokeToken: async (): Promise<boolean> => true,
+    updateCachedUserStatus: async (): Promise<boolean> => true,
+  };
+  return { __esModule: true, default: service, sessionValidityService: service, ...service, USER_STATUS_CACHE_SECONDS: 60 };
+});
+
 // Load test environment variables
 config({ path: '.env.test' });
 

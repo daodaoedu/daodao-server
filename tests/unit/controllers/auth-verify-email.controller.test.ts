@@ -63,33 +63,40 @@ describe('verify-email handlers → welcome email', () => {
     it('驗證成功 → 直接呼叫 sendWelcomeEmailInBackground（不再 enqueue onboarding L0）', async () => {
       mockVerifyUserEmail.mockResolvedValue({ success: true, data: { success: true } });
 
-      const { res, next } = await run(verifyEmail, { body: { token: 'tok', email: 'a@b.c' } });
+      // 前端驗證頁只送 token（daodao-server#205）
+      const { res, next } = await run(verifyEmail, { body: { token: 'tok' } });
 
       expect(mockVerifyUserEmail).toHaveBeenCalledWith(42);
       expect(mockSendWelcomeEmailInBackground).toHaveBeenCalledWith(42, 'verify-email');
       expect(res.json).toHaveBeenCalledWith(
-        expect.objectContaining({ success: true, data: { message: '郵件驗證成功' } })
+        expect.objectContaining({ success: true, data: { message: '郵件驗證成功', status: 'verified' } })
       );
       expect(next).not.toHaveBeenCalled();
     });
 
-    it('併發已先驗證（updateMany count=0）→ 400 且不寄歡迎信', async () => {
+    it('併發已先驗證（updateMany count=0）→ 200 already_verified 且不寄歡迎信', async () => {
       mockVerifyUserEmail.mockResolvedValue({ success: true, data: { success: false } });
 
-      const { next } = await run(verifyEmail, { body: { token: 'tok', email: 'a@b.c' } });
+      const { res, next } = await run(verifyEmail, { body: { token: 'tok' } });
 
       expect(mockSendWelcomeEmailInBackground).not.toHaveBeenCalled();
-      expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: '郵件已驗證' }));
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ success: true, data: { message: '郵件已驗證', status: 'already_verified' } })
+      );
+      expect(next).not.toHaveBeenCalled();
     });
 
-    it('使用者已驗證 → 400 不寄', async () => {
+    it('使用者已驗證 → 200 already_verified 不寄', async () => {
       mockFindUserByExternalId.mockResolvedValue({ success: true, data: { id: 42, verified: true } });
 
-      const { next } = await run(verifyEmail, { body: { token: 'tok', email: 'a@b.c' } });
+      const { res, next } = await run(verifyEmail, { body: { token: 'tok' } });
 
       expect(mockVerifyUserEmail).not.toHaveBeenCalled();
       expect(mockSendWelcomeEmailInBackground).not.toHaveBeenCalled();
-      expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: '郵件已驗證' }));
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ success: true, data: { message: '郵件已驗證', status: 'already_verified' } })
+      );
+      expect(next).not.toHaveBeenCalled();
     });
   });
 

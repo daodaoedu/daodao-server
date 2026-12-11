@@ -101,8 +101,8 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
           gte: weekStart,
           lte: weekEnd
         },
-        // 帶領人訊息走 in-app／今日焦點，不納入週報統計（避免只收到訊息的人拿到全零週報）
-        type: { not: NOTIFICATION_TYPES.COHORT_MESSAGE }
+        // 帶領人訊息走 in-app／今日焦點、邀請信箱不同提醒只發站內，都不納入週報統計（避免只收到這類事件的人拿到全零週報）
+        type: { notIn: [NOTIFICATION_TYPES.COHORT_MESSAGE, NOTIFICATION_TYPES.COHORT_INVITE_EMAIL_MISMATCH] }
       },
       select: {
         recipient_id: true,

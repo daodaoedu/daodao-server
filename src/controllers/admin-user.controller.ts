@@ -8,11 +8,13 @@ import { asyncHandler, BadRequestError } from '../middleware/error.middleware';
 import { createSuccessResponse, createPaginatedResponse } from '../utils/response-helper';
 import adminUserService from '../services/admin-user.service';
 import { findUserPractices } from '../services/practice.service';
+import { personaService } from '../services/persona.service';
 import type { SortField, SortOrder } from '../types/practice.types';
 import {
   adminUserListQuerySchema,
   adminUserIdParamSchema,
   adminLoginHistoryQuerySchema,
+  adminUserPersonaQuerySchema,
   updateUserStatusSchema
 } from '../validators/admin-user.validator';
 
@@ -151,6 +153,20 @@ export const getActivityTimeline = asyncHandler(async (req: Request, res: Respon
 });
 
 /**
+ * 取得使用者的學習人物誌（只含已作答題目）
+ * GET /admin/users/:userId/persona
+ */
+export const getUserPersona = asyncHandler(async (req: Request, res: Response) => {
+  const params = adminUserIdParamSchema.parse(req.params);
+  const query = adminUserPersonaQuerySchema.parse(req.query);
+
+  // 不傳 requesterId：viewerIsLocked／answersNeeded 是檢視者自己的答題狀態，對管理員沒有意義
+  const result = await personaService.getProfileUser(await resolveId(params.userId), undefined, undefined, query.locale);
+
+  res.json(result);
+});
+
+/**
  * 更新使用者狀態（啟用/停用）
  * PUT /admin/users/:userId/status
  */
@@ -181,5 +197,6 @@ export default {
   getActivityStats,
   getActivityTimeline,
   getUserPracticesList,
+  getUserPersona,
   updateStatus
 };

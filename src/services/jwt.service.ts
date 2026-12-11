@@ -5,6 +5,7 @@
 
 import * as jwt from 'jsonwebtoken';
 import { isPurposeScopedToken } from './email-verification-token.service';
+import { getAccessTokenTtlSeconds } from '../config/auth-token.config';
 
 interface JwtPayload {
   id: number;
@@ -27,7 +28,6 @@ interface JwtVerifyResult {
   [key: string]: unknown;
 }
 
-const JWT_EXPIRATION = '7d';
 
 // 移除立即檢查，改為在函數中檢查
 const getJwtSecret = (): string => {
@@ -46,13 +46,13 @@ const getJwtSecret = (): string => {
 export const generateToken = (payload: JwtPayload): string => {
   try {
     const secret = getJwtSecret();
-    return jwt.sign(payload, secret, { 
-      expiresIn: JWT_EXPIRATION
+    return jwt.sign(payload, secret, {
+      expiresIn: getAccessTokenTtlSeconds()
     });
   } catch (error) {
     console.error('Token generation failed:', error instanceof Error ? error.message : error);
-    // Re-throw the original error message if it's from getJwtSecret
-    if (error instanceof Error && error.message === 'JWT_SECRET environment variable is required') {
+    // 設定錯誤（缺 JWT_SECRET、JWT_EXPIRATION 無效）原樣拋出，方便維運看出原因
+    if (error instanceof Error && /^(JWT_SECRET|JWT_EXPIRATION) /.test(error.message)) {
       throw error;
     }
     throw new Error('Token generation failed');
@@ -91,36 +91,12 @@ export const verifyToken = (token: string): JwtVerifyResult => {
   }
 };
 
-/**
- * 刷新 Token
- * @param token - 現有的 token
- * @returns 新的 token 或錯誤信息
- */
-export const refreshToken = (token: string): string | null => {
-  const decoded = verifyToken(token);
-  if (decoded.error) {
-    return null;
-  }
-
-  // 移除 JWT 的默認字段，只保留 payload
-  const payload = { ...decoded };
-  delete payload.iat;
-  delete payload.exp;
-  delete payload.error;
-  
-  // 添加一個隨機值以確保新 token 與原 token 不同
-  const refreshPayload = {
-    ...payload,
-    refreshedAt: Date.now()
-  };
-  
-  return generateToken(refreshPayload as JwtPayload);
-};
+// 刷新 token 不在這裡複製舊 claims：auth.controller 的 refreshToken 會確認 session 有效並從 DB 重讀角色權限
 
 export const jwtService = {
   generateToken,
   verifyToken,
-  refreshToken
+  getAccessTokenTtlSeconds
 };
 
 export default jwtService;

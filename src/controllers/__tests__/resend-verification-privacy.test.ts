@@ -125,10 +125,12 @@ describe('POST /auth/resend-verification privacy', () => {
     expect(nickname).toBe('測試島民');
     expect(userId).toBe(953301);
     const url = new URL(link);
-    expect(url.origin).toBe('https://api.example.invalid');
-    expect(url.pathname).toBe('/api/v1/auth/verify-email');
-    expect([...url.searchParams.keys()]).toEqual(['token']);
-    const token = url.searchParams.get('token') || '';
+    // 連結指向前端驗證頁，token 只在 fragment，不進 query string（daodao-server#205）
+    expect(`${url.origin}${url.pathname}`).toBe(`${(process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '')}/auth/verify-email`);
+    expect([...url.searchParams.keys()]).toEqual([]);
+    const fragment = new URLSearchParams(url.hash.slice(1));
+    expect([...fragment.keys()]).toEqual(['token']);
+    const token = fragment.get('token') || '';
     expect(verificationTokens.verifyEmailVerificationToken(token)).toEqual({
       ok: true, userId: 953301, externalId: user.external_id
     });

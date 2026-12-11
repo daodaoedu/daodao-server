@@ -8,9 +8,6 @@ import { z } from 'zod';
 import { registry } from '../config/openapi-registry';
 import { authController } from '../controllers/auth.controller';
 import {
-  authenticateAny
-} from '../middleware/auth';
-import {
   authenticateGoogle,
   authenticateGoogleCallback
 } from '../services/auth/oauth.service';
@@ -186,7 +183,19 @@ registry.registerPath({
   path: '/api/v1/auth/logout',
   tags: ['Authentication'],
   summary: '用戶登出',
-  description: '登出當前用戶會話',
+  description: '登出當前用戶會話。App 可在 body 帶 refreshToken，一併作廢，之後不能再用它換新 token。',
+  request: {
+    body: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: z.object({
+            refreshToken: z.string().optional().describe('App 的 refresh token（/auth/token 或 /auth/refresh 發的）')
+          })
+        }
+      }
+    }
+  },
   responses: {
     200: {
       description: '登出成功',
@@ -205,10 +214,9 @@ registry.registerPath({
 /**
  * POST /auth/logout
  * 用戶登出
- * 需要認證（JWT 或 Session）
+ * 不經 session 驗證：已停用帳號、已撤銷的 token 或 DB 暫時不可用時，仍要撤銷並清掉 Cookie
  */
 router.post('/logout',
-  authenticateAny,
   authController.logout
 );
 
@@ -220,9 +228,27 @@ registry.registerPath({
   path: '/api/v1/auth/refresh',
   tags: ['Authentication'],
   summary: '刷新認證令牌',
-  description: '使用有效的 JWT token 獲取新的 token',
+  description: [
+    'Web：不帶 body，以 Cookie 或 Authorization header 的登入 token 換新 token，回傳 { success, data: { token } }。',
+    'App：body 帶 /auth/token 發的 refreshToken，回傳 { accessToken, tokenType: "Bearer", expiresIn, refreshToken }（同 /auth/token 形狀）；',
+    'refresh token 單次使用，用過、登出時作廢或帳號停用後回 401；無法記錄使用狀態時回 503。'
+  ].join(''),
+  request: {
+    body: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: z.object({
+            refreshToken: z.string().optional().describe('App 的 refresh token；不能用 access token 代替')
+          })
+        }
+      }
+    }
+  },
   responses: {
     200: {
+      // App（body 帶 refreshToken）的回應形狀寫在 description；schema 只列 Web 形狀，
+      // 避免產生的前端型別變成 union 而影響 web 既有讀法
       description: '刷新成功',
       content: {
         'application/json': {
@@ -231,7 +257,8 @@ registry.registerPath({
       }
     },
     401: { $ref: '#/components/responses/UnauthorizedError' },
-    500: { $ref: '#/components/responses/InternalServerError' }
+    500: { $ref: '#/components/responses/InternalServerError' },
+    503: { description: '暫時無法記錄 refresh token 使用狀態，請稍後再試' }
   },
   security: [{ bearerAuth: [] }]
 });
@@ -381,7 +408,7 @@ registry.registerPath({
   path: '/api/v1/auth/verify-email',
   tags: ['Authentication'],
   summary: '驗證電子郵件',
-  description: '使用驗證令牌驗證用戶的電子郵件地址',
+  description: '前端驗證頁從驗證信連結的 fragment（#token=）讀出 token 後呼叫。只需 token；data.status 為 verified 或 already_verified。無效或過期 token 回 400。',
   request: {
     body: {
       content: {
@@ -423,8 +450,9 @@ registry.registerPath({
   method: 'get',
   path: '/api/v1/auth/verify-email',
   tags: ['Authentication'],
-  summary: '驗證電子郵件（連結點擊）',
-  description: '用於郵件中的點擊連結驗證，驗證後重定向到前端頁面',
+  summary: '驗證電子郵件（舊版連結，相容用）',
+  description: '只供 daodao-server#205 前寄出的驗證信連結使用（token 在 query string）；新驗證信改用前端頁 #token= 搭配 POST。驗證 token 24 小時到期，部署後 24 小時即無有效舊連結。',
+  deprecated: true,
   request: {
     query: z.object({
       token: z.string().openapi({
@@ -684,8 +712,8 @@ registry.registerPath({
           schema: z.object({
             accessToken: z.string().describe('JWT access token'),
             tokenType: z.literal('Bearer'),
-            expiresIn: z.number().describe('Token 有效期（秒）'),
-            refreshToken: z.string().describe('Refresh token'),
+            expiresIn: z.number().describe('access token 剩餘有效秒數（依 JWT_EXPIRATION，未設定為 7 天）'),
+            refreshToken: z.string().describe('Refresh token：與 accessToken 不同，只能用於 POST /auth/refresh，單次使用、30 天有效'),
             user: z.object({
               id: z.string().describe('用戶 ID'),
               email: z.string().describe('用戶 email'),

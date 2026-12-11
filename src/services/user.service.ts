@@ -8,7 +8,8 @@ import { recordBlogRegistrationSource, prepareBlogRegistrationSource } from './b
 import { anonymizeCohortEnrollments } from './cohort-anonymization.service';
 import { anonymizeCohortResourceAuthors } from './cohort-resource-author-anonymization.service';
 import { jwtService } from './jwt.service';
-import { generateEmailVerificationToken } from './email-verification-token.service';
+import { sessionValidityService } from './auth/session-validity.service';
+import { buildEmailVerificationLink, generateEmailVerificationToken } from './email-verification-token.service';
 import { emailService } from './email/email.service';
 import { sendWelcomeEmailInBackground } from './email/welcome-email.service';
 import { quizService } from './quiz.service';
@@ -1083,7 +1084,8 @@ const createUser = async (
       });
       pendingEmail = {
         email: createdUser.contacts.email,
-        verifyLink: `${process.env.BACKEND_URL}/api/v1/auth/verify-email?token=${encodeURIComponent(verificationToken)}`,
+        // token 只放在前端頁的 fragment，不進 query string（daodao-server#205）
+        verifyLink: buildEmailVerificationLink(verificationToken),
         nickname: createdUser.nickname || undefined,
         userId: createdUser.id
       };
@@ -1529,7 +1531,7 @@ const updateUserWithAvatar = async (
  * 主要用途：讓 PM/設計師可以重複測試註冊流程
  */
 const deleteMe = async (externalId: string): Promise<ApiSuccessResponse<{ message: string }>> => {
-  await prisma.$transaction(async (tx) => {
+  const deletedUserId = await prisma.$transaction(async (tx) => {
     const user = await tx.users.findUnique({
       where: { external_id: externalId },
       include: { contacts: true }
@@ -1594,7 +1596,12 @@ const deleteMe = async (externalId: string): Promise<ApiSuccessResponse<{ messag
     if (email) {
       await tx.temp_users.deleteMany({ where: { email } });
     }
+
+    return userId;
   });
+
+  // 帳號已刪除：既有 token 立即失效，不等登入狀態快取到期
+  await sessionValidityService.updateCachedUserStatus(deletedUserId, false);
 
   return createSuccessResponse({ message: '用戶已成功刪除' });
 };
@@ -1659,6 +1666,9 @@ const deleteUser = async (userId: number): Promise<ApiSuccessResponse<{ message:
       });
     }
   });
+
+  // 帳號已刪除：既有 token 立即失效，不等登入狀態快取到期
+  await sessionValidityService.updateCachedUserStatus(userId, false);
 
   return createSuccessResponse({ message: '用戶已成功刪除' });
 };
