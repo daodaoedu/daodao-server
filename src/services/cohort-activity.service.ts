@@ -64,7 +64,12 @@ const assertCohort = async (programId: number, cohortId: number, actorId: number
  * 三類事件的 UNION CTE。每段輸出同一組欄位：
  * type, id(text), occurred_at, user_id, nickname, avatar, practice_id, practice_title, summary, has_text, detail, meta(jsonb)
  */
-const eventsCte = (cohortId: number, practiceGroup: string | null, now: Date): Prisma.Sql => {
+const eventsCte = (
+  cohortId: number,
+  practiceGroup: string | null,
+  now: Date,
+  includeOutOfPeriodCheckins = false
+): Prisma.Sql => {
   // FR-027：以模板識別分組（與 utils/cohort-practice-stats.practiceGroupKey 相同規則），不以標題字串比對
   const practiceFilter = practiceGroup === null ? Prisma.empty : Prisma.sql`AND (CASE WHEN p.template_id IS NOT NULL THEN 'template:' || p.template_id ELSE 'practice:' || p.id END) = ${practiceGroup}`;
   return Prisma.sql`
@@ -91,7 +96,7 @@ const eventsCte = (cohortId: number, practiceGroup: string | null, now: Date): P
              NULLIF(BTRIM(cr.note), '') AS summary, (NULLIF(BTRIM(cr.note), '') IS NOT NULL) AS has_text, cr.note AS detail,
              jsonb_build_object('mood', cr.mood, 'imageCount', COALESCE(array_length(cr.image_urls, 1), 0),
                'commentCount', (SELECT COUNT(*) FROM comments c WHERE c.target_type = 'checkin' AND c.target_id = cr.id)) AS meta
-      FROM checkin_rows cr WHERE cr.in_period
+      FROM checkin_rows cr ${includeOutOfPeriodCheckins ? Prisma.empty : Prisma.sql`WHERE cr.in_period`}
       UNION ALL
       -- 留言與回應（打卡底下的 comments；parent_id 有值＝回應）
       SELECT 'comment', c.id::text, c.created_at, c.user_id, cr.practice_id, cr.title,
@@ -230,11 +235,14 @@ const list = async (programId: number, cohortId: number, actorId: number, query:
   };
 };
 
-/** 單筆明細（FR-ACT-07）：直接用同一個 CTE 撈該 (type, id)，確保跟列表同源 */
+/**
+ * 單筆明細（FR-ACT-07）以 (type, id) 查詢。打卡原文也可從場次 feed 開啟，
+ * 因此單筆查詢包含實踐期間外的打卡，列表及統計仍依 FR-015 排除。
+ */
 const get = async (programId: number, cohortId: number, actorId: number, type: ActivityType, activityId: string, now = new Date()): Promise<CohortActivityDetail> => {
   await assertCohort(programId, cohortId, actorId);
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
-    WITH ${eventsCte(cohortId, null, now)}
+    WITH ${eventsCte(cohortId, null, now, type === 'checkin')}
     SELECT e.* FROM enriched e WHERE e.type = ${type} AND e.id = ${activityId} LIMIT 1
   `);
   const row = rows[0];

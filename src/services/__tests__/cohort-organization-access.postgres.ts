@@ -104,6 +104,24 @@ describe('organization membership and suspension at the actual PostgreSQL bounda
     });
   });
 
+  it('opens a feed-visible check-in outside the practice dates without adding it to activity counts', async () => {
+    const checkinDate = new Date('2026-11-01T00:00:00Z');
+    await prisma.practice_checkins.update({ where: { id }, data: { checkin_date: new Date('2026-09-30T00:00:00Z') } });
+    try {
+      await expect(cohortFeedService.get(id, actor, 20, 0, id)).resolves.toMatchObject({
+        items: [expect.objectContaining({ id: String(id), note: '組織私密打卡' })]
+      });
+      const activity = await cohortActivityService.list(id, id, actor, { hasText: false, limit: 50, offset: 0 }, now);
+      expect(activity.stats.checkins).toBe(0);
+      expect(activity.items).not.toContainEqual(expect.objectContaining({ type: 'checkin', id: String(id) }));
+      await expect(cohortActivityService.get(id, id, actor, 'checkin', String(id), now)).resolves.toMatchObject({
+        id: String(id), detail: '組織私密打卡'
+      });
+    } finally {
+      await prisma.practice_checkins.update({ where: { id }, data: { checkin_date: checkinDate } });
+    }
+  });
+
   it('does not expose the feed to an outsider', async () => {
     await expect(cohortFeedService.get(id, 27703, 20, 0)).rejects.toMatchObject({ statusCode: 403 });
   });
