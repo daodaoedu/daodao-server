@@ -12,7 +12,8 @@ export const submitCohortEncouragementSchema = z.object({
 
 export const cohortEncouragementDraftResponseSchema = z.object({
   checkinId: z.number().int().positive(),
-  draft: z.string().min(1)
+  draft: z.string().min(1),
+  source: z.enum(['ai', 'fallback']).describe('ai（AI 產生的草稿）| fallback（AI 逾時或失敗，改用句庫）')
 });
 
 export const cohortEncouragementResponseSchema = z.object({
