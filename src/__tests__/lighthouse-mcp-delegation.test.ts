@@ -165,4 +165,6 @@ it('matches only the management API paths the MCP tools use', () => {
   expect(matchDelegatedRoute('POST', '/organizations/9/archive/programs/5/restore')).toBeNull();
   expect(matchDelegatedRoute('DELETE', '/programs/67/cohorts/151/join-token')).toBeNull();
   expect(matchDelegatedRoute('GET', '/admin/organizations')).toBeNull();
+  expect(matchDelegatedRoute('PATCH', '/programs/999999999')?.ids).toEqual([999999999]);
+  expect(matchDelegatedRoute('PATCH', '/programs/4000000000')).toBeNull();
 });

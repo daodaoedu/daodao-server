@@ -15,7 +15,8 @@ import { prisma } from '../services/database/prisma.service';
 
 export const LIGHTHOUSE_MCP_ORGANIZATION_ID = 9;
 const DELEGATED_BEARER = /^Bearer ([A-Za-z0-9_-]{43})$/i;
-const ID = '([1-9][0-9]{0,9})';
+// 最多 9 位數，避免超過 Int32 的 ID 讓 Prisma 查詢丟錯變成 500。
+const ID = '([1-9][0-9]{0,8})';
 const ORG = `/organizations/${LIGHTHOUSE_MCP_ORGANIZATION_ID}`;
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
