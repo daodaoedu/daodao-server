@@ -1,6 +1,9 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import { z } from 'zod';
 import { prisma } from '../services/database/prisma.service';
-import { ConflictError, GoneError, NotFoundError } from './error.middleware';
+import { BadRequestError, ConflictError, GoneError, NotFoundError } from './error.middleware';
+
+const practiceExternalIdSchema = z.string().uuid();
 
 export type CohortContentState = 'writable' | 'read_only' | 'gone';
 export const getCohortContentState = (endDate: Date, now = new Date()): CohortContentState => {
@@ -34,6 +37,10 @@ export const enforcePracticeCohortContentLifecycle: RequestHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
+    // practices.external_id 是 UUID 欄位：非 UUID 直接丟給 Prisma 會得到 P2023（500）
+    if (!practiceExternalIdSchema.safeParse(req.params.id).success) {
+      throw new BadRequestError('Practice ID 格式不正確，應為 UUID 格式');
+    }
     const practice = await prisma.practices.findUnique({
       where: { external_id: req.params.id },
       select: { cohorts: { select: { end_date: true } } }

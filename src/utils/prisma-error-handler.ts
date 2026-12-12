@@ -67,6 +67,13 @@ export const PRISMA_ERROR_MAPPINGS: Record<string, PrismaErrorMapping> = {
     errorType: 'service_unavailable',
     message: '資料庫認證失敗'
   },
+  // 欄位資料格式不符（例如把數字丟進 UUID 欄位）
+  P2023: {
+    code: 'INVALID_DATA_FORMAT',
+    httpStatusCode: 400,
+    errorType: 'bad_request',
+    message: '資料格式不正確'
+  },
   // 資料過長
   P2000: {
     code: 'DATA_TOO_LONG',
@@ -195,14 +202,13 @@ export function categorizePrismaError(error: unknown): {
       };
     }
 
-    // 未映射的錯誤碼，返回原始錯誤訊息
+    // 未映射的錯誤碼：原始訊息與 meta 含 SQL／資料表等內部細節，只回通用訊息（完整錯誤由呼叫端寫 log）
     if (!hasMapping) {
       return {
         statusCode: 500,
-        message: error.message,
+        message: mapping.message,
         errorCode: `PRISMA_${error.code}`,
-        errorType: 'database_error',
-        details: error.meta ? error.meta as Record<string, string> : undefined
+        errorType: 'database_error'
       };
     }
 

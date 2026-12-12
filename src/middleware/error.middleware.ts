@@ -186,10 +186,8 @@ export const globalErrorHandler = (
       }
     }
   }
-  // 處理其他 Error（保留原始訊息）
-  else if (error instanceof Error && error.message) {
-    message = error.message;
-  }
+  // 其他未預期的 Error：原始訊息可能含內部細節（連線位址、SQL、第三方錯誤），
+  // 對外只回通用訊息，完整內容只寫 log。要給使用者看的訊息請改丟 AppError 子類別。
 
   // 開發環境下記錄完整錯誤
   if (process.env.NODE_ENV === 'dev') {
