@@ -81,6 +81,7 @@ import adminRoadmapRoutes from './routes/admin-roadmap.routes';
 import surveyRoutes from './routes/survey.routes';
 import organizationRoutes from './routes/organization.routes';
 import lighthouseMcpRoutes from './routes/lighthouse-mcp.routes';
+import { createLighthouseMcpDelegation } from './middleware/lighthouse-mcp-delegation.middleware';
 import cohortJoinRoutes from './routes/cohort-join.routes';
 import challengeRoutes from './routes/challenge.routes';
 import activityRoutes from './routes/activity.routes';
@@ -334,6 +335,8 @@ export function setupTypescriptRoutes(app: express.Application) {
   console.log('📋 v1 問卷路由已註冊 - 可在 /api/v1/surveys 訪問');
 
   app.use('/api/v1/lighthouse-mcp', lighthouseMcpRoutes);
+  const lighthouseMcpDelegation = createLighthouseMcpDelegation();
+  if (lighthouseMcpDelegation) app.use('/api/v1/lighthouse', lighthouseMcpDelegation);
   app.use('/api/v1/lighthouse', organizationRoutes);
   console.log('🗼 v1 燈塔組織路由已註冊 - 可在 /api/v1/lighthouse/organizations 訪問');
   app.use('/api/v1/cohorts', cohortJoinRoutes);
