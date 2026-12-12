@@ -8,7 +8,7 @@ import { authenticateJWT } from '../middleware/auth';
 import { enforceCohortContentLifecycle } from '../middleware/cohort-content-lifecycle.middleware';
 import { asyncHandler, ForbiddenError, UnauthorizedError } from '../middleware/error.middleware';
 import { validate } from '../middleware/validation.middleware';
-import { lighthouseMcpGrants } from '../services/auth/lighthouse-mcp-grant.service';
+import { LIGHTHOUSE_MCP_SCOPES, lighthouseMcpGrants } from '../services/auth/lighthouse-mcp-grant.service';
 import { prisma } from '../services/database/prisma.service';
 import { createSuccessResponse } from '../utils/response-helper';
 import { apiSuccessResponseSchema } from '../validators/api-response.validators';
@@ -20,8 +20,11 @@ const DEV_PRODUCT_ORIGIN = 'https://app-dev.daodao.so';
 const ORGANIZATION_ID = 9;
 const transactionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/);
 const credentialSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-const consentSchema = z.object({ transactionId: transactionIdSchema }).strict();
-const exchangeSchema = consentSchema.extend({ code: credentialSchema }).strict();
+const scopesSchema = z.array(z.enum(LIGHTHOUSE_MCP_SCOPES)).min(1).max(LIGHTHOUSE_MCP_SCOPES.length)
+  .refine(scopes => new Set(scopes).size === scopes.length, '授權範圍不可重複')
+  .refine(scopes => scopes.includes('checkins:read'), '授權範圍必須包含 checkins:read');
+const consentSchema = z.object({ transactionId: transactionIdSchema, scopes: scopesSchema.optional() }).strict();
+const exchangeSchema = z.object({ transactionId: transactionIdSchema, code: credentialSchema }).strict();
 
 const internal = {
   tags: ['Lighthouse Feed'],
@@ -35,7 +38,7 @@ const authErrors = {
 };
 
 registry.registerPath({
-  ...internal, method: 'post', path: `${RESOURCE_PATH}/consent`, summary: '授權燈塔 MCP 唯讀存取（dev）',
+  ...internal, method: 'post', path: `${RESOURCE_PATH}/consent`, summary: '授權燈塔 MCP 存取（dev；預設唯讀，可選管理範圍）',
   request: { body: { required: true, content: { 'application/json': { schema: consentSchema } } } },
   responses: {
     200: { description: '一次性授權碼', content: { 'application/json': { schema: apiSuccessResponseSchema(z.object({ code: credentialSchema })) } } },
@@ -50,7 +53,8 @@ registry.registerPath({
   },
   responses: {
     200: { description: '短效唯讀憑證', content: { 'application/json': { schema: apiSuccessResponseSchema(z.object({
-      subject: z.string(), accessToken: credentialSchema, expiresAt: z.number().int().positive()
+      subject: z.string(), accessToken: credentialSchema, expiresAt: z.number().int().positive(),
+      scopes: z.array(z.enum(LIGHTHOUSE_MCP_SCOPES))
     })) } } },
     ...authErrors
   }
@@ -116,7 +120,7 @@ export function createLighthouseMcpRouter(env: NodeJS.ProcessEnv = process.env):
       select: { id: true }
     });
     if (!membership) throw new ForbiddenError();
-    const code = await lighthouseMcpGrants.consent(actorId, req.body.transactionId);
+    const code = await lighthouseMcpGrants.consent(actorId, req.body.transactionId, req.body.scopes);
     res.json(createSuccessResponse({ code }));
   }));
 

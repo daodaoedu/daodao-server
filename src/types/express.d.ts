@@ -15,6 +15,8 @@ declare global {
     interface Request {
       user?: UserJwtPayload;
       isTemporary?: boolean;
+      /** 已由燈塔 MCP 管理委派驗證身分（僅 dev） */
+      lighthouseMcpDelegated?: boolean;
       startTime?: number;
       requestId?: string;
     }
