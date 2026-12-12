@@ -25,7 +25,29 @@ describe('durable organization invitation delivery', () => {
     await expect(recoverOrganizationInvitationEmails()).resolves.toBe(1);
     expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'owner@example.com', html: expect.stringContaining(`/organization-invitation?token=${token}`) }));
     expect(sendEmail.mock.calls[0][0].html).toContain('&lt;組織&gt;');
+    expect(sendEmail.mock.calls[0][0].subject).toBe('邀請你成為「<組織>」的管理者');
+    expect(sendEmail.mock.calls[0][0].html).toContain('邀請有效 7 天；Email 不相符時需由島島確認。');
+    expect(sendEmail.mock.calls[0][0].html).toContain('接受組織邀請');
+    expect(sendEmail.mock.calls[0][0].html).toContain('href="https://app.daodao.so/guide"');
+    expect(sendEmail.mock.calls[0][0].html).toContain('快速入指南');
+    expect(sendEmail.mock.calls[0][0].html).toContain('href="mailto:contact@daodao.so"');
     expect(prismaMock.organization_invitation_dispatches.update).toHaveBeenCalledWith({ where: { invitation_id: 7 }, data: expect.objectContaining({ status: 'sent', message_id: 'smtp-7', sent_at: expect.any(Date), lease_until: null }) });
+  });
+  it('includes onboarding in the joined-manager welcome email without exposing an invitation token', async () => {
+    const invitation = await prismaMock.organization_invitations.findUniqueOrThrow({ where: { id: 7 } });
+    prismaMock.organization_invitations.findUniqueOrThrow.mockResolvedValue({ ...invitation, accepted_at: new Date() });
+    sendEmail.mockResolvedValue({ success: true, accepted: ['owner@example.com'], messageId: 'smtp-joined' });
+    await expect(recoverOrganizationInvitationEmails()).resolves.toBe(1);
+    const mail = sendEmail.mock.calls[0][0];
+    expect(mail.subject).toBe('你已成為「<組織>」的管理者');
+    expect(mail.html).toContain('&lt;組織&gt;');
+    expect(mail.html).toContain('href="http://localhost:3463/lighthouse"');
+    expect(mail.html).toContain('前往燈塔');
+    expect(mail.html).toContain('href="https://app.daodao.so/guide"');
+    expect(mail.html).toContain('快速入指南');
+    expect(mail.html).toContain('href="mailto:contact@daodao.so"');
+    expect(mail.html).not.toContain(`/organization-invitation?token=${token}`);
+    expect(mail.html).not.toContain('邀請有效 7 天');
   });
   it.each([
     { success: false, error: 'secret-token-echo' },
