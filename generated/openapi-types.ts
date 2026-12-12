@@ -6746,6 +6746,316 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/internal/ai-generations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 寫入 AI 生成紀錄（worker 專用）
+         * @description 以 X-Internal-API-Key 驗證；INTERNAL_API_KEY 未設定時回 503 且不寫入。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @description 功能代碼（白名單：action-maker）
+                         * @example action-maker
+                         */
+                        feature: string;
+                        /**
+                         * @description 功能內的動作
+                         * @example generate
+                         */
+                        action_type: string;
+                        /**
+                         * @description 流程識別碼（16–64 個英數字、底線或連字號）
+                         * @example 550e8400-e29b-41d4-a716-446655440000
+                         */
+                        session_id?: string;
+                        /**
+                         * Format: uuid
+                         * @description 對應 ai_query_logs.request_id（可省略）
+                         */
+                        request_id?: string;
+                        /** @description Langfuse trace id（可省略） */
+                        trace_id?: string;
+                        /**
+                         * @description 呼叫端 IP 的 SHA-256 前 8 bytes（不收 IP 原文）
+                         * @example 0123456789abcdef
+                         */
+                        ip_hash?: string;
+                        /** @description AI 輸入（只保留功能白名單內的 key） */
+                        input: {
+                            [key: string]: unknown;
+                        };
+                        /** @description AI 輸出；失敗時為錯誤摘要 */
+                        output?: {
+                            [key: string]: unknown;
+                        };
+                        /**
+                         * @description 模型名稱
+                         * @example @cf/zai-org/glm-4.7-flash
+                         */
+                        model?: string;
+                        /**
+                         * @description AI 呼叫延遲（毫秒）
+                         * @example 1234
+                         */
+                        latency_ms?: number;
+                        /**
+                         * @description 生成結果
+                         * @default success
+                         * @enum {string}
+                         */
+                        status?: "success" | "error" | "timeout";
+                    };
+                };
+            };
+            responses: {
+                /** @description 已寫入 */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description Indicates successful API response
+                             * @enum {boolean}
+                             */
+                            success: true;
+                            /** @description The main response data */
+                            data: {
+                                id: number;
+                            };
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp of the response
+                             */
+                            timestamp: string;
+                            /**
+                             * @description Optional metadata about the response
+                             * @example {
+                             *       "searchQuery": "JavaScript教程",
+                             *       "searchTime": 45,
+                             *       "cacheHit": false,
+                             *       "processingTime": 123.5,
+                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
+                             *     }
+                             * @example {
+                             *       "categoryCounts": {
+                             *         "前端開發": 25,
+                             *         "後端開發": 18,
+                             *         "資料科學": 12
+                             *       },
+                             *       "filters": {
+                             *         "difficulty": "intermediate",
+                             *         "language": "zh-TW"
+                             *       }
+                             *     }
+                             */
+                            meta?: {
+                                /** @description Search query used for filtering results */
+                                searchQuery?: string;
+                                /** @description Time taken to execute the search query in milliseconds */
+                                searchTime?: number;
+                                /** @description Applied filters for the request */
+                                filters?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Count of items per category */
+                                categoryCounts?: {
+                                    [key: string]: number;
+                                };
+                                /** @description Aggregated statistical data */
+                                aggregateData?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Unique identifier for request tracking */
+                                requestId?: string;
+                                /** @description Whether the response was served from cache */
+                                cacheHit?: boolean;
+                                /** @description Total processing time in milliseconds */
+                                processingTime?: number;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                400: components["responses"]["BadRequestError"];
+                401: components["responses"]["UnauthorizedError"];
+                /** @description 內部 API 金鑰未設定 */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai-generations/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 回報 AI 生成後的使用者互動
+         * @description 只更新 user_interaction，並把 user_id 綁定為登入者；只能更新尚未綁定或屬於本人的紀錄，他人或不存在的 session 回 404。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 流程識別碼（16–64 個英數字、底線或連字號） */
+                    sessionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        user_interaction: {
+                            /**
+                             * @description 採用的建議 id；自行修改後為 custom-refined
+                             * @example interest-beginner-001
+                             */
+                            selected_action_id?: string;
+                            /**
+                             * @description 採用建議的難度
+                             * @example beginner
+                             */
+                            selected_level?: string;
+                            /**
+                             * @description 是否用過 AI 修改（自行調整）
+                             * @example false
+                             */
+                            used_refine?: boolean;
+                            /**
+                             * Format: uuid
+                             * @description 建立的實踐外部 UUID（必須是本人的實踐）
+                             */
+                            created_practice_id?: string;
+                            /**
+                             * @description 是否走完整個流程
+                             * @example true
+                             */
+                            completed_flow?: boolean;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description 已更新 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description Indicates successful API response
+                             * @enum {boolean}
+                             */
+                            success: true;
+                            /** @description The main response data */
+                            data: {
+                                /**
+                                 * @description 這次更新的紀錄筆數
+                                 * @example 2
+                                 */
+                                updated_count: number;
+                            };
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp of the response
+                             */
+                            timestamp: string;
+                            /**
+                             * @description Optional metadata about the response
+                             * @example {
+                             *       "searchQuery": "JavaScript教程",
+                             *       "searchTime": 45,
+                             *       "cacheHit": false,
+                             *       "processingTime": 123.5,
+                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
+                             *     }
+                             * @example {
+                             *       "categoryCounts": {
+                             *         "前端開發": 25,
+                             *         "後端開發": 18,
+                             *         "資料科學": 12
+                             *       },
+                             *       "filters": {
+                             *         "difficulty": "intermediate",
+                             *         "language": "zh-TW"
+                             *       }
+                             *     }
+                             */
+                            meta?: {
+                                /** @description Search query used for filtering results */
+                                searchQuery?: string;
+                                /** @description Time taken to execute the search query in milliseconds */
+                                searchTime?: number;
+                                /** @description Applied filters for the request */
+                                filters?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Count of items per category */
+                                categoryCounts?: {
+                                    [key: string]: number;
+                                };
+                                /** @description Aggregated statistical data */
+                                aggregateData?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Unique identifier for request tracking */
+                                requestId?: string;
+                                /** @description Whether the response was served from cache */
+                                cacheHit?: boolean;
+                                /** @description Total processing time in milliseconds */
+                                processingTime?: number;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                400: components["responses"]["BadRequestError"];
+                401: components["responses"]["UnauthorizedError"];
+                403: components["responses"]["ForbiddenError"];
+                404: components["responses"]["NotFoundError"];
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/auth/dev-login": {
         parameters: {
             query?: never;
@@ -14942,6 +15252,449 @@ export interface paths {
                 500: components["responses"]["InternalServerError"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lighthouse-mcp/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 授權燈塔 MCP 唯讀存取（dev） */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        transactionId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description 一次性授權碼 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description Indicates successful API response
+                             * @enum {boolean}
+                             */
+                            success: true;
+                            /** @description The main response data */
+                            data: {
+                                code: string;
+                            };
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp of the response
+                             */
+                            timestamp: string;
+                            /**
+                             * @description Optional metadata about the response
+                             * @example {
+                             *       "searchQuery": "JavaScript教程",
+                             *       "searchTime": 45,
+                             *       "cacheHit": false,
+                             *       "processingTime": 123.5,
+                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
+                             *     }
+                             * @example {
+                             *       "categoryCounts": {
+                             *         "前端開發": 25,
+                             *         "後端開發": 18,
+                             *         "資料科學": 12
+                             *       },
+                             *       "filters": {
+                             *         "difficulty": "intermediate",
+                             *         "language": "zh-TW"
+                             *       }
+                             *     }
+                             */
+                            meta?: {
+                                /** @description Search query used for filtering results */
+                                searchQuery?: string;
+                                /** @description Time taken to execute the search query in milliseconds */
+                                searchTime?: number;
+                                /** @description Applied filters for the request */
+                                filters?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Count of items per category */
+                                categoryCounts?: {
+                                    [key: string]: number;
+                                };
+                                /** @description Aggregated statistical data */
+                                aggregateData?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Unique identifier for request tracking */
+                                requestId?: string;
+                                /** @description Whether the response was served from cache */
+                                cacheHit?: boolean;
+                                /** @description Total processing time in milliseconds */
+                                processingTime?: number;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                400: components["responses"]["BadRequestError"];
+                401: components["responses"]["UnauthorizedError"];
+                403: components["responses"]["ForbiddenError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lighthouse-mcp/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 換發燈塔 MCP 唯讀憑證（dev） */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "x-lighthouse-mcp-client-secret": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        transactionId: string;
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description 短效唯讀憑證 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description Indicates successful API response
+                             * @enum {boolean}
+                             */
+                            success: true;
+                            /** @description The main response data */
+                            data: {
+                                subject: string;
+                                accessToken: string;
+                                expiresAt: number;
+                            };
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp of the response
+                             */
+                            timestamp: string;
+                            /**
+                             * @description Optional metadata about the response
+                             * @example {
+                             *       "searchQuery": "JavaScript教程",
+                             *       "searchTime": 45,
+                             *       "cacheHit": false,
+                             *       "processingTime": 123.5,
+                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
+                             *     }
+                             * @example {
+                             *       "categoryCounts": {
+                             *         "前端開發": 25,
+                             *         "後端開發": 18,
+                             *         "資料科學": 12
+                             *       },
+                             *       "filters": {
+                             *         "difficulty": "intermediate",
+                             *         "language": "zh-TW"
+                             *       }
+                             *     }
+                             */
+                            meta?: {
+                                /** @description Search query used for filtering results */
+                                searchQuery?: string;
+                                /** @description Time taken to execute the search query in milliseconds */
+                                searchTime?: number;
+                                /** @description Applied filters for the request */
+                                filters?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Count of items per category */
+                                categoryCounts?: {
+                                    [key: string]: number;
+                                };
+                                /** @description Aggregated statistical data */
+                                aggregateData?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Unique identifier for request tracking */
+                                requestId?: string;
+                                /** @description Whether the response was served from cache */
+                                cacheHit?: boolean;
+                                /** @description Total processing time in milliseconds */
+                                processingTime?: number;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                400: components["responses"]["BadRequestError"];
+                401: components["responses"]["UnauthorizedError"];
+                403: components["responses"]["ForbiddenError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lighthouse-mcp/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤銷單一燈塔 MCP 唯讀憑證（dev） */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description 已撤銷 */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["BadRequestError"];
+                401: components["responses"]["UnauthorizedError"];
+                403: components["responses"]["ForbiddenError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lighthouse-mcp/revoke-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤銷本人的燈塔 MCP 授權（dev） */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description 已撤銷 */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["BadRequestError"];
+                401: components["responses"]["UnauthorizedError"];
+                403: components["responses"]["ForbiddenError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lighthouse-mcp/programs/{programId}/cohorts/{cohortId}/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 以唯讀憑證讀取教練場次動態快照（dev） */
+        get: {
+            parameters: {
+                query: {
+                    limit?: number;
+                    offset?: number | null;
+                    /** @description 打卡起日（含當日），唯讀查詢最長 31 天。 */
+                    from: string;
+                    /** @description 打卡迄日（含當日），唯讀查詢最長 31 天。 */
+                    to: string;
+                    /** @description 分頁快照識別碼。第二頁起沿用第一頁的值，來源變更時須重新查詢。 */
+                    snapshot?: string;
+                };
+                header?: never;
+                path: {
+                    programId: number;
+                    cohortId: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description 場次動態快照 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description Indicates successful API response
+                             * @enum {boolean}
+                             */
+                            success: true;
+                            /** @description The main response data */
+                            data: {
+                                /** @enum {string} */
+                                perspective: "coach";
+                                items: {
+                                    id: string;
+                                    checkinDate: string;
+                                    note: string;
+                                    practice: {
+                                        title: string;
+                                    };
+                                    user?: {
+                                        name: string;
+                                    };
+                                    commentCount: number;
+                                }[];
+                                total: number;
+                                /**
+                                 * @description 分頁快照識別碼。第二頁起沿用第一頁的值，來源變更時須重新查詢。
+                                 * @example 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+                                 */
+                                snapshot: string;
+                            };
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp of the response
+                             */
+                            timestamp: string;
+                            /**
+                             * @description Optional metadata about the response
+                             * @example {
+                             *       "searchQuery": "JavaScript教程",
+                             *       "searchTime": 45,
+                             *       "cacheHit": false,
+                             *       "processingTime": 123.5,
+                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
+                             *     }
+                             * @example {
+                             *       "categoryCounts": {
+                             *         "前端開發": 25,
+                             *         "後端開發": 18,
+                             *         "資料科學": 12
+                             *       },
+                             *       "filters": {
+                             *         "difficulty": "intermediate",
+                             *         "language": "zh-TW"
+                             *       }
+                             *     }
+                             */
+                            meta?: {
+                                /** @description Search query used for filtering results */
+                                searchQuery?: string;
+                                /** @description Time taken to execute the search query in milliseconds */
+                                searchTime?: number;
+                                /** @description Applied filters for the request */
+                                filters?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Count of items per category */
+                                categoryCounts?: {
+                                    [key: string]: number;
+                                };
+                                /** @description Aggregated statistical data */
+                                aggregateData?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Unique identifier for request tracking */
+                                requestId?: string;
+                                /** @description Whether the response was served from cache */
+                                cacheHit?: boolean;
+                                /** @description Total processing time in milliseconds */
+                                processingTime?: number;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                400: components["responses"]["BadRequestError"];
+                401: components["responses"]["UnauthorizedError"];
+                403: components["responses"]["ForbiddenError"];
+                /** @description 分頁來源變更，須重新查詢 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description 已超過內容保留期限 */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -25636,6 +26389,11 @@ export interface paths {
                             data: {
                                 checkinId: number;
                                 draft: string;
+                                /**
+                                 * @description ai（AI 產生的草稿）| fallback（AI 逾時或失敗，改用句庫）
+                                 * @enum {string}
+                                 */
+                                source: "ai" | "fallback";
                             };
                             /**
                              * Format: date-time
@@ -45886,449 +46644,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/lighthouse-mcp/consent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 授權燈塔 MCP 唯讀存取（dev） */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        transactionId: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description 一次性授權碼 */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description Indicates successful API response
-                             * @enum {boolean}
-                             */
-                            success: true;
-                            /** @description The main response data */
-                            data: {
-                                code: string;
-                            };
-                            /**
-                             * Format: date-time
-                             * @description ISO 8601 timestamp of the response
-                             */
-                            timestamp: string;
-                            /**
-                             * @description Optional metadata about the response
-                             * @example {
-                             *       "searchQuery": "JavaScript教程",
-                             *       "searchTime": 45,
-                             *       "cacheHit": false,
-                             *       "processingTime": 123.5,
-                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
-                             *     }
-                             * @example {
-                             *       "categoryCounts": {
-                             *         "前端開發": 25,
-                             *         "後端開發": 18,
-                             *         "資料科學": 12
-                             *       },
-                             *       "filters": {
-                             *         "difficulty": "intermediate",
-                             *         "language": "zh-TW"
-                             *       }
-                             *     }
-                             */
-                            meta?: {
-                                /** @description Search query used for filtering results */
-                                searchQuery?: string;
-                                /** @description Time taken to execute the search query in milliseconds */
-                                searchTime?: number;
-                                /** @description Applied filters for the request */
-                                filters?: {
-                                    [key: string]: unknown;
-                                };
-                                /** @description Count of items per category */
-                                categoryCounts?: {
-                                    [key: string]: number;
-                                };
-                                /** @description Aggregated statistical data */
-                                aggregateData?: {
-                                    [key: string]: unknown;
-                                };
-                                /** @description Unique identifier for request tracking */
-                                requestId?: string;
-                                /** @description Whether the response was served from cache */
-                                cacheHit?: boolean;
-                                /** @description Total processing time in milliseconds */
-                                processingTime?: number;
-                            } & {
-                                [key: string]: unknown;
-                            };
-                        };
-                    };
-                };
-                400: components["responses"]["BadRequestError"];
-                401: components["responses"]["UnauthorizedError"];
-                403: components["responses"]["ForbiddenError"];
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lighthouse-mcp/grants": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 換發燈塔 MCP 唯讀憑證（dev） */
-        post: {
-            parameters: {
-                query?: never;
-                header: {
-                    "x-lighthouse-mcp-client-secret": string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        transactionId: string;
-                        code: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description 短效唯讀憑證 */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description Indicates successful API response
-                             * @enum {boolean}
-                             */
-                            success: true;
-                            /** @description The main response data */
-                            data: {
-                                subject: string;
-                                accessToken: string;
-                                expiresAt: number;
-                            };
-                            /**
-                             * Format: date-time
-                             * @description ISO 8601 timestamp of the response
-                             */
-                            timestamp: string;
-                            /**
-                             * @description Optional metadata about the response
-                             * @example {
-                             *       "searchQuery": "JavaScript教程",
-                             *       "searchTime": 45,
-                             *       "cacheHit": false,
-                             *       "processingTime": 123.5,
-                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
-                             *     }
-                             * @example {
-                             *       "categoryCounts": {
-                             *         "前端開發": 25,
-                             *         "後端開發": 18,
-                             *         "資料科學": 12
-                             *       },
-                             *       "filters": {
-                             *         "difficulty": "intermediate",
-                             *         "language": "zh-TW"
-                             *       }
-                             *     }
-                             */
-                            meta?: {
-                                /** @description Search query used for filtering results */
-                                searchQuery?: string;
-                                /** @description Time taken to execute the search query in milliseconds */
-                                searchTime?: number;
-                                /** @description Applied filters for the request */
-                                filters?: {
-                                    [key: string]: unknown;
-                                };
-                                /** @description Count of items per category */
-                                categoryCounts?: {
-                                    [key: string]: number;
-                                };
-                                /** @description Aggregated statistical data */
-                                aggregateData?: {
-                                    [key: string]: unknown;
-                                };
-                                /** @description Unique identifier for request tracking */
-                                requestId?: string;
-                                /** @description Whether the response was served from cache */
-                                cacheHit?: boolean;
-                                /** @description Total processing time in milliseconds */
-                                processingTime?: number;
-                            } & {
-                                [key: string]: unknown;
-                            };
-                        };
-                    };
-                };
-                400: components["responses"]["BadRequestError"];
-                401: components["responses"]["UnauthorizedError"];
-                403: components["responses"]["ForbiddenError"];
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lighthouse-mcp/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 撤銷單一燈塔 MCP 唯讀憑證（dev） */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description 已撤銷 */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                400: components["responses"]["BadRequestError"];
-                401: components["responses"]["UnauthorizedError"];
-                403: components["responses"]["ForbiddenError"];
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lighthouse-mcp/revoke-all": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 撤銷本人的燈塔 MCP 授權（dev） */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": Record<string, never>;
-                };
-            };
-            responses: {
-                /** @description 已撤銷 */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                400: components["responses"]["BadRequestError"];
-                401: components["responses"]["UnauthorizedError"];
-                403: components["responses"]["ForbiddenError"];
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/lighthouse-mcp/programs/{programId}/cohorts/{cohortId}/feed": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 以唯讀憑證讀取教練場次動態快照（dev） */
-        get: {
-            parameters: {
-                query: {
-                    limit?: number;
-                    offset?: number | null;
-                    /** @description 打卡起日（含當日），唯讀查詢最長 31 天。 */
-                    from: string;
-                    /** @description 打卡迄日（含當日），唯讀查詢最長 31 天。 */
-                    to: string;
-                    /** @description 分頁快照識別碼。第二頁起沿用第一頁的值，來源變更時須重新查詢。 */
-                    snapshot?: string;
-                };
-                header?: never;
-                path: {
-                    programId: number;
-                    cohortId: number;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description 場次動態快照 */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description Indicates successful API response
-                             * @enum {boolean}
-                             */
-                            success: true;
-                            /** @description The main response data */
-                            data: {
-                                /** @enum {string} */
-                                perspective: "coach";
-                                items: {
-                                    id: string;
-                                    checkinDate: string;
-                                    note: string;
-                                    practice: {
-                                        title: string;
-                                    };
-                                    user?: {
-                                        name: string;
-                                    };
-                                    commentCount: number;
-                                }[];
-                                total: number;
-                                /**
-                                 * @description 分頁快照識別碼。第二頁起沿用第一頁的值，來源變更時須重新查詢。
-                                 * @example 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-                                 */
-                                snapshot: string;
-                            };
-                            /**
-                             * Format: date-time
-                             * @description ISO 8601 timestamp of the response
-                             */
-                            timestamp: string;
-                            /**
-                             * @description Optional metadata about the response
-                             * @example {
-                             *       "searchQuery": "JavaScript教程",
-                             *       "searchTime": 45,
-                             *       "cacheHit": false,
-                             *       "processingTime": 123.5,
-                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
-                             *     }
-                             * @example {
-                             *       "categoryCounts": {
-                             *         "前端開發": 25,
-                             *         "後端開發": 18,
-                             *         "資料科學": 12
-                             *       },
-                             *       "filters": {
-                             *         "difficulty": "intermediate",
-                             *         "language": "zh-TW"
-                             *       }
-                             *     }
-                             */
-                            meta?: {
-                                /** @description Search query used for filtering results */
-                                searchQuery?: string;
-                                /** @description Time taken to execute the search query in milliseconds */
-                                searchTime?: number;
-                                /** @description Applied filters for the request */
-                                filters?: {
-                                    [key: string]: unknown;
-                                };
-                                /** @description Count of items per category */
-                                categoryCounts?: {
-                                    [key: string]: number;
-                                };
-                                /** @description Aggregated statistical data */
-                                aggregateData?: {
-                                    [key: string]: unknown;
-                                };
-                                /** @description Unique identifier for request tracking */
-                                requestId?: string;
-                                /** @description Whether the response was served from cache */
-                                cacheHit?: boolean;
-                                /** @description Total processing time in milliseconds */
-                                processingTime?: number;
-                            } & {
-                                [key: string]: unknown;
-                            };
-                        };
-                    };
-                };
-                400: components["responses"]["BadRequestError"];
-                401: components["responses"]["UnauthorizedError"];
-                403: components["responses"]["ForbiddenError"];
-                /** @description 分頁來源變更，須重新查詢 */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description 已超過內容保留期限 */
-                410: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -47866,6 +48181,74 @@ export interface components {
              * @example 2024-01-31T10:30:00.000Z
              */
             generatedAt: string;
+        };
+        PersonaQuestionItem: {
+            /**
+             * @description 問題 ID
+             * @example 1
+             */
+            id: number;
+            /**
+             * @description 問題文字
+             * @example 你最喜歡哪種學習方式？
+             */
+            prompt: string;
+            /**
+             * @description 題型
+             * @enum {string}
+             */
+            questionType: "choice" | "sentence_completion" | "scenario";
+            /** @description 選擇題選項（非選擇題為 null） */
+            options: string[] | null;
+            /** @description 是否為新使用者優先題 */
+            isNewUserPriority: boolean;
+            /** @description 當前使用者是否已回答 */
+            answered: boolean;
+            /**
+             * @description 當前使用者的跳過次數
+             * @example 0
+             */
+            skipCount: number;
+            /** @description 是否已被壓制（不再展示） */
+            suppressed: boolean;
+        };
+        PersonaAnswerItem: {
+            /**
+             * @description 答案 ID
+             * @example 1
+             */
+            id: number;
+            /**
+             * @description 使用者 ID
+             * @example 42
+             */
+            userId: number;
+            /**
+             * @description 問題 ID
+             * @example 1
+             */
+            questionId: number;
+            /** @description 選擇題答案 */
+            selectedValue: string | null;
+            /** @description 文字題答案 */
+            textAnswer: string | null;
+            /**
+             * @description 獲得的共鳴數
+             * @example 3
+             */
+            resonanceCount: number;
+            /** @description 建立時間（ISO 8601） */
+            createdAt: string;
+            /** @description 更新時間（ISO 8601） */
+            updatedAt: string | null;
+        };
+        PersonaCarouselState: {
+            /** @description 是否應顯示輪播 */
+            shouldShow: boolean;
+            /** @description 是否所有問題已回答 */
+            allAnswered: boolean;
+            /** @description 本次輪播的全部可用題目 */
+            questions: components["schemas"]["PersonaQuestionItem"][];
         };
         AdminUserListQuery: {
             /**
@@ -53950,74 +54333,6 @@ export interface components {
              */
             visibility: string;
         };
-        PersonaQuestionItem: {
-            /**
-             * @description 問題 ID
-             * @example 1
-             */
-            id: number;
-            /**
-             * @description 問題文字
-             * @example 你最喜歡哪種學習方式？
-             */
-            prompt: string;
-            /**
-             * @description 題型
-             * @enum {string}
-             */
-            questionType: "choice" | "sentence_completion" | "scenario";
-            /** @description 選擇題選項（非選擇題為 null） */
-            options: string[] | null;
-            /** @description 是否為新使用者優先題 */
-            isNewUserPriority: boolean;
-            /** @description 當前使用者是否已回答 */
-            answered: boolean;
-            /**
-             * @description 當前使用者的跳過次數
-             * @example 0
-             */
-            skipCount: number;
-            /** @description 是否已被壓制（不再展示） */
-            suppressed: boolean;
-        };
-        PersonaAnswerItem: {
-            /**
-             * @description 答案 ID
-             * @example 1
-             */
-            id: number;
-            /**
-             * @description 使用者 ID
-             * @example 42
-             */
-            userId: number;
-            /**
-             * @description 問題 ID
-             * @example 1
-             */
-            questionId: number;
-            /** @description 選擇題答案 */
-            selectedValue: string | null;
-            /** @description 文字題答案 */
-            textAnswer: string | null;
-            /**
-             * @description 獲得的共鳴數
-             * @example 3
-             */
-            resonanceCount: number;
-            /** @description 建立時間（ISO 8601） */
-            createdAt: string;
-            /** @description 更新時間（ISO 8601） */
-            updatedAt: string | null;
-        };
-        PersonaCarouselState: {
-            /** @description 是否應顯示輪播 */
-            shouldShow: boolean;
-            /** @description 是否所有問題已回答 */
-            allAnswered: boolean;
-            /** @description 本次輪播的全部可用題目 */
-            questions: components["schemas"]["PersonaQuestionItem"][];
-        };
         /** @description 創建專案的請求資料 */
         CreateProjectRequest: {
             /**
@@ -58179,6 +58494,28 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** @description The main response data */
+        PersonaProfileMeData: {
+            questions: components["schemas"]["PersonaProfileQuestionItem"][];
+        };
+        PersonaProfileQuestionItem: {
+            id: number;
+            prompt: string;
+            /** @enum {string} */
+            questionType: "choice" | "sentence_completion" | "scenario";
+            options: string[] | null;
+            isNewUserPriority: boolean;
+            isPlaceholder: boolean;
+            answer: components["schemas"]["PersonaProfileAnswer"];
+        };
+        PersonaProfileAnswer: {
+            id: number;
+            selectedValue: string | null;
+            textAnswer: string | null;
+            resonanceCount: number;
+            createdAt: string;
+            updatedAt: string | null;
+        } | null;
         /**
          * @description Standard success response format
          * @example {
@@ -59537,28 +59874,6 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** @description The main response data */
-        PersonaProfileMeData: {
-            questions: components["schemas"]["PersonaProfileQuestionItem"][];
-        };
-        PersonaProfileQuestionItem: {
-            id: number;
-            prompt: string;
-            /** @enum {string} */
-            questionType: "choice" | "sentence_completion" | "scenario";
-            options: string[] | null;
-            isNewUserPriority: boolean;
-            isPlaceholder: boolean;
-            answer: components["schemas"]["PersonaProfileAnswer"];
-        };
-        PersonaProfileAnswer: {
-            id: number;
-            selectedValue: string | null;
-            textAnswer: string | null;
-            resonanceCount: number;
-            createdAt: string;
-            updatedAt: string | null;
-        } | null;
         /**
          * @description Standard success response format
          * @example {

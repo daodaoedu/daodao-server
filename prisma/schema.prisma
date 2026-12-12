@@ -967,6 +967,7 @@ model users {
   chat_messages_deleted_by             chat_messages[]        @relation("ChatMessageDeletedBy")
   chat_message_likes                   chat_message_likes[]
   chat_room_reads                      chat_room_reads[]
+  ai_generations                       ai_generations[]
 
   practice_checkin_subjects practice_checkin_subjects[]
 
@@ -2560,6 +2561,34 @@ model chat_room_reads {
 
   @@unique([room_id, user_id], map: "uq_chat_room_reads_room_user")
   @@index([user_id], map: "idx_chat_room_reads_user")
+}
+
+/// 通用 AI 生成紀錄（feature + action_type 區分功能）；結構化 attributes／user_interaction 長期保留，原文 input／output 建議 90 天後清空；tokens／cost 在 ai_query_logs
+model ai_generations {
+  id               Int      @id @default(autoincrement())
+  feature          String   @db.VarChar(50)
+  action_type      String   @db.VarChar(50)
+  session_id       String?  @db.VarChar(64)
+  request_id       String?  @db.Uuid
+  trace_id         String?  @db.VarChar(64)
+  ip_hash          String?  @db.VarChar(16)
+  user_id          Int?
+  status           String   @default("success") @db.VarChar(20)
+  /// DB 預設為空 JSON 物件；Prisma 端不寫 @default（大括號會讓 schema:drift 的 model 解析提早結束），寫入時一律由 server 帶值
+  attributes       Json
+  input            Json?
+  output           Json?
+  model            String?  @db.VarChar(100)
+  latency_ms       Int?
+  user_interaction Json?
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  user             users?   @relation(fields: [user_id], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_ai_generations_user")
+
+  @@index([session_id], map: "idx_ai_generations_session_id")
+  @@index([user_id], map: "idx_ai_generations_user_id")
+  @@index([feature, action_type, created_at], map: "idx_ai_generations_feature_action_created")
+  @@index([created_at], map: "idx_ai_generations_created_at")
 }
 
 /// 期末問卷版本及全場次寄送狀態；不含填答者資訊。

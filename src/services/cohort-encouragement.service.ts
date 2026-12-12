@@ -1,8 +1,9 @@
 import { ForbiddenError } from '../middleware/error.middleware';
-import { aiBackendClient } from './ai-backend.client';
+import { AiBackendError, aiBackendClient, type AiBackendErrorCode } from './ai-backend.client';
 import { commentService } from './comment.service';
 import { prisma } from './database/prisma.service';
 import { getRandomEncouragement } from './encouragement.service';
+import { loggerService } from './logging/logger.service';
 
 const assertCoachCheckinAccess = async (
   programId: number,
@@ -60,19 +61,38 @@ const fetchCheckinContext = async (checkinId: number): Promise<{
   };
 };
 
-/** 走 ai-backend 產草稿；轉發使用者 JWT（ai-backend 沒 token 會 401，之前一律 fallback 到句庫） */
-const generateAiDraft = async (context: {
-  mood: string | null;
-  note: string | null;
-  practiceTitle: string;
-  learnerNickname: string | null;
-}, userToken: string | null): Promise<string | null> => {
-  if (!aiBackendClient.isConfigured()) return null;
+/**
+ * 等 ai-backend 產鼓勵草稿的上限。
+ * 依據：2026-12-11 dev ai_query_logs（context=encouragement，llama-4-scout，n=9 筆 success）
+ * p50 6.1 秒、p95 26.6 秒、最大 26.7 秒；正式站尚無 encouragement 呼叫紀錄，參考同模型族的
+ * 正式站 insight（llama-3.3-70b，n=276）p95 19.9 秒、最大 27.6 秒。
+ * 取最大值約 1.3 倍並含 server↔ai-backend 往返，定為 35 秒；仍低於 client 預設 60 秒，不無上限等待。
+ */
+export const ENCOURAGEMENT_AI_TIMEOUT_MS = 35_000;
+
+export type EncouragementDraftSource = 'ai' | 'fallback';
+type FallbackReason = 'not_configured' | 'timeout' | 'provider_error' | 'empty_draft';
+
+type CheckinContext = Awaited<ReturnType<typeof fetchCheckinContext>>;
+
+/** 走 ai-backend 產草稿；轉發使用者 JWT（ai-backend 沒 token 會 401）。失敗時回傳原因供 log */
+const generateAiDraft = async (
+  context: CheckinContext,
+  userToken: string | null
+): Promise<{ draft: string } | { reason: FallbackReason; code?: AiBackendErrorCode; status?: number | null }> => {
+  if (!aiBackendClient.isConfigured()) return { reason: 'not_configured' };
   try {
-    const data = await aiBackendClient.post<{ draft?: string }>('/api/v1/encouragement/generate', context, { userToken, timeoutMs: 15000 });
-    return data.draft?.trim() || null;
-  } catch {
-    return null;
+    const data = await aiBackendClient.post<{ draft?: string }>('/api/v1/encouragement/generate', context, {
+      userToken,
+      timeoutMs: ENCOURAGEMENT_AI_TIMEOUT_MS
+    });
+    const text = data.draft?.trim();
+    return text ? { draft: text } : { reason: 'empty_draft' };
+  } catch (error) {
+    if (error instanceof AiBackendError) {
+      return { reason: error.code === 'timeout' ? 'timeout' : 'provider_error', code: error.code, status: error.status };
+    }
+    return { reason: 'provider_error' };
   }
 };
 
@@ -82,15 +102,25 @@ const draft = async (
   checkinId: number,
   actorId: number,
   userToken: string | null = null
-): Promise<{ checkinId: number; draft: string }> => {
+): Promise<{ checkinId: number; draft: string; source: EncouragementDraftSource }> => {
   await assertCoachCheckinAccess(programId, cohortId, checkinId, actorId);
 
   const context = await fetchCheckinContext(checkinId);
-  const aiDraft = await generateAiDraft(context, userToken);
-  if (aiDraft) return { checkinId, draft: aiDraft };
+  const startedAt = Date.now();
+  const result = await generateAiDraft(context, userToken);
+  if ('draft' in result) return { checkinId, draft: result.draft, source: 'ai' };
 
+  loggerService.warn('Encouragement draft fell back to phrase bank (fallback)', {
+    checkinId,
+    cohortId,
+    reason: result.reason,
+    code: result.code,
+    status: result.status,
+    elapsedMs: Date.now() - startedAt,
+    timeoutMs: ENCOURAGEMENT_AI_TIMEOUT_MS
+  });
   const encouragement = await getRandomEncouragement();
-  return { checkinId, draft: encouragement.data.message };
+  return { checkinId, draft: encouragement.data.message, source: 'fallback' };
 };
 
 const submit = async (

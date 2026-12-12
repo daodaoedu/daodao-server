@@ -54,7 +54,13 @@ describe('cohort content 90-day lifecycle', () => {
   it('does not change behavior for a personal practice', async () => {
     prismaMock.practices.findUnique.mockResolvedValue({ cohorts: null } as never);
     const next = jest.fn() as NextFunction;
-    await enforcePracticeCohortContentLifecycle({ method: 'PUT', params: { id: 'personal-practice' } } as unknown as Request, {} as Response, next);
+    await enforcePracticeCohortContentLifecycle({ method: 'PUT', params: { id: '6f1c2e8a-0b7d-4c3e-9a51-2d4f8b6e1a90' } } as unknown as Request, {} as Response, next);
     expect(next).toHaveBeenCalledWith();
+  });
+
+  it('rejects a non-UUID practice id with 400 instead of letting Prisma throw', async () => {
+    const next = jest.fn() as NextFunction;
+    await enforcePracticeCohortContentLifecycle({ method: 'POST', params: { id: '123' } } as unknown as Request, {} as Response, next);
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 400 }));
   });
 });
