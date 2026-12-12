@@ -36,7 +36,7 @@ export const recoverOrganizationInvitationEmails = async (): Promise<number> => 
         title: joined ? `歡迎加入 ${name}` : `邀請加入 ${name}`,
         subject: joined ? `你已成為「${organization.name}」的管理者` : `邀請你成為「${organization.name}」的管理者`,
         preheader: joined ? '前往燈塔管理組織' : '邀請有效 7 天，請使用受邀 Email 登入接受',
-        content: joined ? `<p>你已加入「${name}」，成為組織管理者。</p>${generateCtaButton({ text: '前往燈塔', url, color: 'cyan' })}` : `<p>島島邀請你成為「${name}」的管理者。請使用收到邀請的 Email 註冊或登入後接受邀請。</p><p>邀請有效 7 天；Email 不相符時需由島島確認。</p>${generateCtaButton({ text: '接受組織邀請', url, color: 'cyan' })}`
+        content: joined ? `<p>你已加入「${name}」，成為組織管理者。</p><p>開始使用前，可以先閱讀<a href="https://app.daodao.so/guide">快速入指南</a>，幫助你開始使用。</p><p>使用過程中若遇到任何問題，歡迎來信至 <a href="mailto:contact@daodao.so">contact@daodao.so</a>，我們很樂意協助你。</p>${generateCtaButton({ text: '前往燈塔', url, color: 'cyan' })}` : `<p>島島邀請你成為「${name}」的管理者。請使用收到邀請的 Email 註冊或登入後接受邀請。</p><p>邀請有效 7 天；Email 不相符時需由島島確認。</p>${generateCtaButton({ text: '接受組織邀請', url, color: 'cyan' })}`
       });
       const result = await emailService.sendEmail({ to: invitation.email, ...mail });
       const accepted = result.accepted?.some(email => email.toLowerCase() === invitation.email);
