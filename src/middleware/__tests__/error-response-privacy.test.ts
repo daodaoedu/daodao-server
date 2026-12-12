@@ -1,6 +1,7 @@
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import request from 'supertest';
 import { z } from 'zod';
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import {
   asyncHandler,
   BadRequestError,
@@ -14,6 +15,9 @@ const stackMarker = 'SYNTHETIC_INTERNAL_STACK_369';
 const internalPath = '/srv/private/synthetic-369/handler.ts:17:4';
 const privateErrorName = 'SyntheticInternalError369';
 const requestId = 'synthetic-request-369';
+const internalMessage = '檔案上傳失敗: connect ECONNREFUSED 10.0.0.7:9000';
+const prismaRawMessage = 'Invalid `prisma.$queryRaw()` invocation: relation "secret_internal_table" does not exist';
+const prismaUuidMessage = 'Invalid `prisma.practices.findUnique()` invocation: Inconsistent column data: Error creating UUID';
 
 /** Use real Zod validation rather than imitating its public error shape. */
 function validationError(): Error {
@@ -102,20 +106,47 @@ describe.each(environments)('public error privacy in NODE_ENV=%s', environment =
     for (const marker of [stackMarker, internalPath, 'ZodError']) expect(response.text).not.toContain(marker);
   });
 
-  test('keeps generic 500 semantics without serializing the internal error identity', async () => {
-    const failure = new Error('合成公開錯誤訊息');
+  test('keeps generic 500 semantics without serializing the internal error identity or message', async () => {
+    const failure = new Error(internalMessage);
     failure.name = privateErrorName;
     const response = await request(errorApp(failure)).get('/error');
 
     expect(response.status).toBe(500);
-    expectPublicEnvelope(response.body, 'INTERNAL_SERVER_ERROR', '合成公開錯誤訊息');
-    for (const marker of [stackMarker, internalPath, privateErrorName]) expect(response.text).not.toContain(marker);
+    expectPublicEnvelope(response.body, 'INTERNAL_SERVER_ERROR', '伺服器內部錯誤');
+    for (const marker of [stackMarker, internalPath, privateErrorName, internalMessage]) expect(response.text).not.toContain(marker);
+  });
+
+  test('unmapped Prisma errors return a generic 500 without the raw Prisma message or meta', async () => {
+    const failure = new PrismaClientKnownRequestError(prismaRawMessage, {
+      code: 'P2010',
+      clientVersion: 'test',
+      meta: { code: '42P01', message: 'relation "secret_internal_table" does not exist' },
+    });
+    const response = await request(errorApp(failure)).get('/error');
+
+    expect(response.status).toBe(500);
+    expectPublicEnvelope(response.body, 'PRISMA_P2010', '資料庫操作失敗');
+    expect(response.body.error).not.toHaveProperty('details');
+    for (const marker of ['prisma', 'invocation', 'secret_internal_table', '42P01']) expect(response.text).not.toContain(marker);
+  });
+
+  test('invalid UUID column data (P2023) is a client error without Prisma details', async () => {
+    const failure = new PrismaClientKnownRequestError(prismaUuidMessage, {
+      code: 'P2023',
+      clientVersion: 'test',
+      meta: { modelName: 'practices', message: 'Error creating UUID, invalid character' },
+    });
+    const response = await request(errorApp(failure)).get('/error');
+
+    expect(response.status).toBe(400);
+    expect(response.body.success).toBe(false);
+    for (const marker of ['prisma', 'Inconsistent column data', 'Error creating UUID', 'practices']) expect(response.text).not.toContain(marker);
   });
 });
 
 test('forged debug/internal/loopback headers cannot enable response diagnostics', async () => {
   Object.assign(process.env, { NODE_ENV: 'dev' });
-  const failure = new Error('合成公開錯誤訊息');
+  const failure = new Error(internalMessage);
   failure.name = privateErrorName;
   const response = await request(errorApp(failure)).get('/error').set({
     'X-Debug': 'true',
@@ -125,19 +156,19 @@ test('forged debug/internal/loopback headers cannot enable response diagnostics'
   });
 
   expect(response.status).toBe(500);
-  expectPublicEnvelope(response.body, 'INTERNAL_SERVER_ERROR', '合成公開錯誤訊息');
-  for (const marker of [stackMarker, internalPath, privateErrorName]) expect(response.text).not.toContain(marker);
+  expectPublicEnvelope(response.body, 'INTERNAL_SERVER_ERROR', '伺服器內部錯誤');
+  for (const marker of [stackMarker, internalPath, privateErrorName, internalMessage]) expect(response.text).not.toContain(marker);
 });
 
 test('dev retains necessary internal diagnostics while the wire response stays private', async () => {
   Object.assign(process.env, { NODE_ENV: 'dev' });
-  const failure = new Error('合成公開錯誤訊息');
+  const failure = new Error(internalMessage);
   failure.name = privateErrorName;
   const response = await request(errorApp(failure)).get('/error');
 
   expect(response.status).toBe(500);
   const internalDiagnostics = JSON.stringify(jest.mocked(console.error).mock.calls);
-  for (const marker of [stackMarker, internalPath, privateErrorName]) {
+  for (const marker of [stackMarker, internalPath, privateErrorName, internalMessage]) {
     expect(internalDiagnostics).toContain(marker);
     expect(response.text).not.toContain(marker);
   }
