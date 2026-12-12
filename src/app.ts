@@ -94,6 +94,7 @@ import spaceRoutes from './routes/space.routes';
 import { meChatRoomRoutes, chatRoomRoutes } from './routes/chat-room.routes';
 // 引入意見回饋（錯誤回報）路由
 import feedbackRoutes from './routes/feedback.routes';
+import aiGenerationRoutes, { createInternalAiGenerationRouter } from './routes/ai-generation.routes';
 // 引入活動追蹤中間件
 import { trackActivity } from './middleware/activity-tracker.middleware';
 // 引入 Onboarding Gate 中間件
@@ -155,7 +156,7 @@ export function setupTypescriptRoutes(app: express.Application) {
     buddyRequestRouter, practiceBuddyRequestRouter,
     roadmapRoutes, wishRoutes, adminRoadmapRoutes, organizationRoutes, cohortJoinRoutes,
     futureLetterRoutes, timelineRoutes, spaceRoutes, challengeRoutes, activityRoutes, adminInspirationRoutes, adminChallengeRoutes,
-    meChatRoomRoutes, chatRoomRoutes, feedbackRoutes, adminSessionRoutes
+    meChatRoomRoutes, chatRoomRoutes, feedbackRoutes, adminSessionRoutes, aiGenerationRoutes
   ];
   console.log('✅ 路由模組已載入');
 
@@ -362,6 +363,10 @@ export function setupTypescriptRoutes(app: express.Application) {
 
   app.use('/api/v1/me/chat-rooms', meChatRoomRoutes);
   app.use('/api/v1/chat-rooms', chatRoomRoutes);
+
+  // AI 生成紀錄：worker 以 X-Internal-API-Key 寫入；前端登入後回報互動
+  app.use('/api/internal/ai-generations', createInternalAiGenerationRouter());
+  app.use('/api/v1/ai-generations', aiGenerationRoutes);
   console.log('💬 v1 聊天室路由已註冊 - 可在 /api/v1/me/chat-rooms 和 /api/v1/chat-rooms 訪問');
 
   // 監控 HTML 頁面的直接路由
