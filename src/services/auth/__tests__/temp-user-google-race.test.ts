@@ -14,6 +14,7 @@ const profile = { googleId: 'google-owner', email: 'owner@example.test', name: '
 const existing: temp_users = {
   id: 41, google_id: profile.googleId, email: profile.email, name: profile.name,
   photo_url: profile.photoUrl, apple_id: null, verified_login_email: null,
+  google_registration_email: null,
   created_date: new Date('2026-01-01'), updated_date: new Date('2026-01-01'),
   expires_at: new Date('2026-01-31')
 };
