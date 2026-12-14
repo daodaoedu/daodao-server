@@ -15,6 +15,10 @@ const createdComment = (targetType: string, targetId: number, content = '加油'
 });
 const givenCoachParticipantPractice = (): void => {
   prismaMock.cohorts.findFirst.mockResolvedValue(cohort as never);
+  prismaMock.$queryRaw.mockImplementation((query) => {
+    const sql = 'sql' in query ? query.sql : query.join(' ');
+    return Promise.resolve(sql.includes('FOR SHARE') ? [cohort] : []) as never;
+  });
   prismaMock.cohort_enrollments.findFirst.mockResolvedValue(enrollment as never);
   prismaMock.practices.findFirst.mockResolvedValue(practice as never);
 };
@@ -112,6 +116,36 @@ describe('cohortMessageService', () => {
         }));
         expect(result.item.parentId).toBe(500);
         expect(createEvent).toHaveBeenCalledTimes(1);
+      });
+
+      it('preserves the owner and root author notifications for a public reply by a third person', async () => {
+        prismaMock.comments.findMany.mockResolvedValue([
+          { ...createdComment('practice', 31), visibility: 'public', user_id: 89 },
+        ] as never);
+        prismaMock.comments.create.mockResolvedValue({
+          ...createdComment('practice', 31), visibility: 'public', id: 503, parent_id: 500
+        } as never);
+        await send(500, 'public');
+        expect(createEvent).toHaveBeenCalledTimes(2);
+        expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
+          type: 'Comment', actorId: 42, recipientId: 77, entityType: 'comment', entityId: 503
+        }));
+        expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
+          type: 'CommentReply', actorId: 42, recipientId: 89, entityType: 'comment', entityId: 503,
+          payload: expect.objectContaining({ parent_comment_id: 500, content: '加油' })
+        }));
+      });
+
+      it('does not forward a private reply to another coach who wrote the public root', async () => {
+        prismaMock.comments.findMany.mockResolvedValue([
+          { ...createdComment('practice', 31), visibility: 'public', user_id: 89 },
+          { ...createdComment('practice', 31), id: 501, parent_id: 500 },
+        ] as never);
+        await send();
+        expect(createEvent).toHaveBeenCalledTimes(1);
+        expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
+          type: 'Comment', recipientId: 77, entityType: 'comment', entityId: 503
+        }));
       });
 
       it.each([502, 999])('rejects invisible or missing comment %s without side effects', async id => {
