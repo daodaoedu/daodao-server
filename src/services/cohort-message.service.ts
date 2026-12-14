@@ -161,8 +161,43 @@ const isUniqueViolation = (error: unknown): boolean =>
 
 type SendOutcome = { created: boolean; item: PracticeCommentFeedItem };
 
+/** Revalidate after the submission lock and hold the authorization through commit.
+ * Match removal/exit order: cohort, then practice, then enrollment. */
+const lockMessageTarget = async (
+  tx: Prisma.TransactionClient, programId: number, cohortId: number, actorId: number,
+  userId: number, practiceId: number, checkinId: number | null
+): Promise<void> => {
+  const [cohort] = await tx.$queryRaw<Array<{ status: string; archived_at: Date | null }>>`
+    SELECT c.status, c.archived_at
+    FROM organization o
+    JOIN organization_members m ON m.organization_id = o.id AND m.user_id = ${actorId}
+    JOIN programs p ON p.organization_id = o.id
+    JOIN cohorts c ON c.program_id = p.id
+    WHERE o.status = 'active' AND p.id = ${programId} AND p.deleted_at IS NULL AND p.archived_at IS NULL
+      AND c.id = ${cohortId} AND c.deleted_at IS NULL
+    FOR SHARE OF o, m, p, c`;
+  if (!cohort) throw new ForbiddenError('無權限操作此場次');
+  if (isCohortArchived(cohort)) throw new ConflictError('本期已封存，內容目前為唯讀');
+
+  const [target] = await tx.$queryRaw<Array<{ id: number }>>`
+    SELECT p.id FROM practices p
+    JOIN cohort_enrollments e ON e.cohort_id = p.cohort_id AND e.user_id = p.user_id
+    WHERE p.id = ${practiceId} AND p.cohort_id = ${cohortId} AND p.user_id = ${userId}
+      AND p.deleted_at IS NULL AND e.status = 'joined'
+    FOR SHARE OF p, e`;
+  if (!target) throw new NotFoundError('找不到此參與者的實踐');
+
+  if (checkinId !== null) {
+    const [checkin] = await tx.$queryRaw<Array<{ id: number }>>`
+      SELECT id FROM practice_checkins
+      WHERE id = ${checkinId} AND practice_id = ${practiceId} AND user_id = ${userId}
+      FOR SHARE`;
+    if (!checkin) throw new NotFoundError('找不到此實踐的打卡');
+  }
+};
+
 /**
- * 送出留言（FR-010～012、014、020、023）：建立私密 comment（target＝打卡或實踐）與 cohort_messages，
+ * 送出留言（FR-010～012、014、020、023）：新留言為私密，回覆沿用所選留言可見性，建立 comment（target＝打卡或實踐）與 cohort_messages，
  * 以 (sender, submissionId) 冪等；只有新建才發通知
  * @param programId - 方案 id
  * @param cohortId - 場次 id
@@ -186,7 +221,7 @@ const sendMessage = async (programId: number, cohortId: number, actorId: number,
   // PostgreSQL UUID equality is case-insensitive; receipt text and lock keys must agree.
   const submissionId = input.submissionId.toLowerCase();
 
-  const attempt = (): Promise<SendOutcome> => prisma.$transaction(async tx => {
+  const attempt = (): Promise<SendOutcome & { publicRootAuthor?: number }> => prisma.$transaction(async tx => {
     // Serialize one logical submission even if deletion removes its message/unique key.
     // Hash collisions only serialize unrelated submissions; actor and UUID still scope the receipt.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${actorId}::int, hashtext(${submissionId}))`;
@@ -202,6 +237,18 @@ const sendMessage = async (programId: number, cohortId: number, actorId: number,
       const same = existing.cohort_id === cohortId && existing.recipient_user_id === userId && existing.practice_id === input.practiceId
         && existing.checkin_id === checkinId && existing.body.trim() === body;
       if (!same) throw new ConflictError('此 submissionId 已用於不同內容的留言');
+      // Two different replies may share the same root. Only the receipt identifies the selected node.
+      if (existing.comment?.parent_id != null || input.replyToCommentId !== undefined) {
+        const [receipt] = await tx.$queryRaw<Array<{ selected: string | null }>>`
+          SELECT new_value->>'replyToCommentId' AS selected FROM audit_logs
+          WHERE admin_id = ${actorId} AND action_type = ${LIGHTHOUSE_AUDIT_ACTIONS.COHORT_MESSAGE_SENT}
+            AND new_value->>'submissionId' = ${submissionId}
+          LIMIT 1
+        ` ?? [];
+        if (!receipt?.selected || receipt.selected !== String(input.replyToCommentId)) {
+          throw new ConflictError('此 submissionId 已用於不同留言目標');
+        }
+      }
       const item = existing.comment
         ? toCommentFeedItem(existing.comment, input.practiceId, existing.id, true)
         : toMessageFeedItem(existing, input.practiceId, true);
@@ -215,10 +262,43 @@ const sendMessage = async (programId: number, cohortId: number, actorId: number,
       LIMIT 1
     `;
     if (receipts?.length) throw new ConflictError('此留言已送出後刪除，請重新撰寫留言');
+    let publicRootAuthor: number | undefined;
+    await lockMessageTarget(tx, programId, cohortId, actorId, userId, input.practiceId, checkinId);
+    let parentId: number | null = null;
+    let visibility: 'public' | 'private' = 'private';
+    if (input.replyToCommentId !== undefined) {
+      // Hold the selected node and its root stable while rechecking the same audience as the drawer.
+      await tx.$queryRaw`
+        SELECT id FROM comments
+        WHERE id = ${input.replyToCommentId}
+           OR id = (SELECT parent_id FROM comments WHERE id = ${input.replyToCommentId})
+        ORDER BY id FOR SHARE
+      `;
+      const items = await listVisiblePracticeComments(input.practiceId, { id: actorId }, tx);
+      const selected = items.find(item => item.commentId === input.replyToCommentId);
+      if (!selected?.targetAvailable || selected.checkinId !== checkinId || !selected.visibility) {
+        throw new NotFoundError('找不到可回覆的留言');
+      }
+      parentId = selected.parentId ?? input.replyToCommentId;
+      const root = items.find(item => item.commentId === parentId);
+      if (!root?.targetAvailable || root.parentId !== null || root.checkinId !== checkinId || !root.visibility) {
+        throw new NotFoundError('找不到可回覆的留言');
+      }
+      if ((input.replyToVisibility && input.replyToVisibility !== selected.visibility)
+        || (root.visibility === 'private' && selected.visibility === 'public')) {
+        throw new ConflictError('留言可見性已改變，請重新確認');
+      }
+      visibility = selected.visibility;
+      // A private reply is only visible to its author and the target owner, not every root author.
+      if (visibility === 'public') publicRootAuthor = root.senderUserId ?? undefined;
+    } else if (input.replyToVisibility !== undefined) {
+      throw new BadRequestError('請指定要回覆的留言');
+    }
     const comment = await tx.comments.create({
-      data: checkinId !== null
-        ? { target_type: 'checkin', target_id: checkinId, user_id: actorId, content: body, visibility: 'private', parent_id: null, author_role: COMMENT_AUTHOR_ROLES.COACH }
-        : { target_type: 'practice', target_id: input.practiceId, user_id: actorId, content: body, visibility: 'private', parent_id: null, author_role: COMMENT_AUTHOR_ROLES.COACH },
+      data: {
+        target_type: checkinId !== null ? 'checkin' : 'practice', target_id: checkinId ?? input.practiceId,
+        user_id: actorId, content: body, visibility, parent_id: parentId, author_role: COMMENT_AUTHOR_ROLES.COACH
+      },
       select: { id: true, user_id: true, target_id: true, target_type: true, visibility: true, parent_id: true, content: true, created_at: true, author_role: true, users: { select: { nickname: true } } }
     });
     const message = await tx.cohort_messages.create({
@@ -231,12 +311,12 @@ const sendMessage = async (programId: number, cohortId: number, actorId: number,
     await tx.$executeRaw`
       INSERT INTO audit_logs (admin_id, action_type, target_resource, target_id, new_value)
       VALUES (${actorId}, ${LIGHTHOUSE_AUDIT_ACTIONS.COHORT_MESSAGE_SENT}, 'cohort', ${String(cohortId)},
-              ${JSON.stringify({ submissionId: submissionId, messageId: message.id, commentId: comment.id, recipientUserId: userId, practiceId: input.practiceId, checkinId })}::jsonb)
+              ${JSON.stringify({ submissionId, replyToCommentId: input.replyToCommentId, messageId: message.id, commentId: comment.id, recipientUserId: userId, practiceId: input.practiceId, checkinId })}::jsonb)
     `;
-    return { created: true, item: toCommentFeedItem(comment, input.practiceId, message.id, true) };
+    return { created: true, publicRootAuthor, item: toCommentFeedItem(comment, input.practiceId, message.id, true) };
   });
 
-  let outcome: SendOutcome;
+  let outcome: Awaited<ReturnType<typeof attempt>>;
   try {
     outcome = await attempt();
   } catch (error) {
@@ -245,7 +325,25 @@ const sendMessage = async (programId: number, cohortId: number, actorId: number,
     outcome = await attempt();
   }
 
-  if (outcome.created) {
+  const { item, publicRootAuthor } = outcome;
+  if (outcome.created && item.parentId !== null && item.commentId !== null) {
+    const payload = {
+      content: body,
+      practice_title: practice.title,
+      ...(practice.external_id && { entity_external_id: practice.external_id }),
+      ...(checkinId !== null && { checkinId })
+    };
+    const event = { actorId, entityType: 'comment' as const, entityId: item.commentId, priority: 'P1' as const };
+    await notificationEventService.createEvent({
+      ...event, type: NOTIFICATION_TYPES.COMMENT, recipientId: userId, payload
+    });
+    if (publicRootAuthor && publicRootAuthor !== actorId && publicRootAuthor !== userId) {
+      await notificationEventService.createEvent({
+        ...event, type: NOTIFICATION_TYPES.COMMENT_REPLY, recipientId: publicRootAuthor,
+        payload: { ...payload, parent_comment_id: item.parentId }
+      });
+    }
+  } else if (outcome.created) {
     await notificationEventService.createEvent({
       type: NOTIFICATION_TYPES.COHORT_MESSAGE,
       actorId,
@@ -264,7 +362,7 @@ const sendMessage = async (programId: number, cohortId: number, actorId: number,
       priority: 'P1'
     });
   }
-  return outcome;
+  return { created: outcome.created, item };
 };
 
 export const cohortMessageService = { listCheckins, listMessages, sendMessage };

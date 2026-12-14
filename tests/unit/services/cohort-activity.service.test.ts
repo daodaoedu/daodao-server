@@ -7,14 +7,23 @@ const now = new Date('2026-09-11T12:00:00.000Z'); // 台北 2026-09-11 20:00
 const allow = () => prismaMock.cohorts.findFirst.mockResolvedValue({ id: 2, program: { organization: { timezone: 'Asia/Taipei', status: 'active', organization_members: [{ id: 1 }] } } } as never);
 const baseQuery = { hasText: false, limit: 50, offset: 0 };
 const rows = [
-  { type: 'checkin', id: '10', occurred_at: new Date('2026-09-11T01:00:00.000Z'), user_id: 5, nickname: '小明', avatar: null, practice_id: 7, practice_title: '晨間書寫', summary: '今天寫了三行', has_text: true, detail: '今天寫了三行', meta: { mood: 'good', imageCount: 0, commentCount: 1 } },
+  { type: 'checkin', id: '10', occurred_at: new Date('2026-09-11T01:00:00.000Z'), user_id: 5, nickname: '小明', avatar: null, practice_id: 7, practice_title: '晨間書寫', summary: '今天寫了三行', has_text: true, detail: '今天寫了三行', meta: { mood: 'good', imageCount: 0, commentCount: 2 } },
   { type: 'checkin', id: '9', occurred_at: new Date('2026-09-10T01:00:00.000Z'), user_id: 5, nickname: '小明', avatar: null, practice_id: 7, practice_title: '晨間書寫', summary: null, has_text: false, detail: null, meta: { mood: 'happy', imageCount: 2, commentCount: 0 } },
-  { type: 'comment', id: '3', occurred_at: new Date('2026-09-11T02:00:00.000Z'), user_id: 2, nickname: '帶領人', avatar: null, practice_id: 7, practice_title: '晨間書寫', summary: '寫得真好', has_text: true, detail: '寫得真好', meta: { isReply: true, targetCheckinId: 10, visibility: 'private' } },
+  { type: 'comment', id: '3', occurred_at: new Date('2026-09-11T02:00:00.000Z'), user_id: 42, nickname: '帶領人', avatar: null, practice_id: 7, practice_title: '晨間書寫', summary: '寫得真好', has_text: true, detail: '寫得真好', meta: { isReply: true, targetCheckinId: 10, visibility: 'private' } },
   { type: 'rhythm', id: 'return_after_break:7:20260910', occurred_at: new Date('2026-09-10T01:00:00.000Z'), user_id: 5, nickname: '小明', avatar: null, practice_id: 7, practice_title: '晨間書寫', summary: null, has_text: false, detail: null, meta: { eventType: 'return_after_break', basisMetrics: { quiet_days: 4 } } }
 ];
 
 describe('cohortActivityService', () => {
-  beforeEach(() => { prismaMock.practices.findMany.mockResolvedValue([] as never); });
+  beforeEach(() => {
+    prismaMock.practices.findMany.mockResolvedValue([] as never);
+    prismaMock.practice_checkins.findMany.mockResolvedValue([{ id: 10, practice_id: 7, user_id: 5 }] as never);
+    prismaMock.cohort_messages.findMany.mockResolvedValue([]);
+    // A public root outside the activity range and the viewing coach's private reply.
+    prismaMock.comments.findMany.mockResolvedValue([
+      { id: 1, user_id: 5, target_type: 'checkin', target_id: 10, parent_id: null, visibility: 'public', content: '上週' },
+      { id: 3, user_id: 42, target_type: 'checkin', target_id: 10, parent_id: 1, visibility: 'private', content: '寫得真好' }
+    ] as never);
+  });
   it('clamps the range to the last 7 days in the organization timezone and swaps reversed dates', () => {
     expect(cohortActivityService.resolveRange({}, 'Asia/Taipei', now)).toEqual({ from: '2026-09-05', to: '2026-09-11', min: '2026-09-05', max: '2026-09-11' });
     expect(cohortActivityService.resolveRange({ from: '2026-08-01', to: '2026-12-31' }, 'Asia/Taipei', now)).toEqual(expect.objectContaining({ from: '2026-09-05', to: '2026-09-11' }));

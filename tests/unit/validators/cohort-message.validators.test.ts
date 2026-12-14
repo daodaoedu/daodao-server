@@ -23,6 +23,14 @@ describe('cohortParticipantCheckinsResponseSchema', () => {
 describe('sendCohortMessageSchema (daodao#576 FR-011、FR-023)', () => {
   const base = { practiceId: 31, submissionId: '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b' };
 
+  it('retains the selected comment ID and audience and rejects invalid reply targets', () => {
+    const reply = { ...base, body: '回覆', replyToCommentId: 9, replyToVisibility: 'private' };
+    expect(sendCohortMessageSchema.parse(reply)).toEqual(reply);
+    for (const replyToCommentId of [0, -1, 1.1, '9', null]) {
+      expect(sendCohortMessageSchema.safeParse({ ...reply, replyToCommentId }).success).toBe(false);
+    }
+  });
+
   it('accepts exactly 5000 characters and rejects 5001', () => {
     expect(sendCohortMessageSchema.safeParse({ ...base, body: 'a'.repeat(5000) }).success).toBe(true);
     expect(sendCohortMessageSchema.safeParse({ ...base, body: 'a'.repeat(5001) }).success).toBe(false);

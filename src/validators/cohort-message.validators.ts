@@ -22,6 +22,8 @@ export const cohortParticipantMessagesQuerySchema = z.object({
 export const sendCohortMessageSchema = z.object({
   practiceId: z.number().int().positive().openapi({ description: '留言目標實踐（該參與者在本場次的實踐）', example: 31 }),
   checkinId: z.number().int().positive().optional().openapi({ description: '指定留言在此打卡；不帶則留言在實踐。打卡不屬於該實踐時回 404，不會降級成實踐留言', example: 9 }),
+  replyToCommentId: z.number().int().positive().max(2147483647).optional().openapi({ description: '所選可見留言或回覆的 ID。回覆沿用該筆可見性並掛在原始留言下' }),
+  replyToVisibility: z.enum(['public', 'private']).optional().openapi({ description: '畫面顯示的所選留言可見性，已變更時回 409' }),
   body: z.string().trim().min(1).max(COHORT_MESSAGE_BODY_MAX).openapi({ description: `留言內容（去除首尾空白後 1～${COHORT_MESSAGE_BODY_MAX} 字）`, example: '看到你這週又回來打卡了，真好。' }),
   submissionId: z.string().uuid().openapi({ description: '前端每次邏輯提交產生的 UUID；同一 submissionId 重送同內容回同一結果（200），內容不同回 409', example: '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b' })
 });
@@ -45,6 +47,7 @@ export const practiceCommentFeedItemSchema = z.object({
   source: z.enum(['practice', 'checkin', 'lighthouse']).openapi({ description: '入口來源：實踐留言、打卡留言或由燈塔送出（與作者身分無關）' }),
   practiceId: z.number().int(),
   checkinId: z.number().int().nullable().openapi({ description: '打卡留言的目標打卡；實踐留言為 null' }),
+  visibility: z.enum(['public', 'private']).nullable().openapi({ description: '留言可見性，無法判定時不得回覆' }),
   parentId: z.number().int().nullable().openapi({ description: '回覆的父留言 commentId' }),
   body: z.string(),
   senderUserId: z.number().int().nullable(),
