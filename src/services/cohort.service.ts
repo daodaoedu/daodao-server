@@ -71,6 +71,37 @@ const formatTime = (value: Date | null): string | null => {
 /** 格式化 DATE 欄位為 YYYY-MM-DD */
 const formatDate = (value: Date): string => value.toISOString().slice(0, 10);
 
+/** The edit form sends no database IDs. Reserve exact occurrences before matching
+ * same-length schedule edits by position so inserted/deleted rows cannot steal IDs. */
+function sessionIdentities(previous: (CohortRow['cohort_sessions'][number] & { created_at: Date })[], sessions: CohortSessionInput[]): { id?: number; created_at?: Date }[] {
+  const available = new Set(previous);
+  const matches = sessions.map(input => {
+    const match = previous.find(row => available.has(row)
+      && formatDate(row.session_date) === input.sessionDate
+      && formatTime(row.start_time) === input.startTime
+      && formatTime(row.end_time) === input.endTime
+      && row.recurrence_group_id === (input.recurrenceGroupId ?? null));
+    if (match) available.delete(match);
+    return match;
+  });
+  // A reschedule may reorder the form. Within each unchanged-size series,
+  // pair only the remaining occurrences in order after reserving exact matches.
+  if (sessions.length === previous.length) {
+    const groups = new Set(sessions.map(input => input.recurrenceGroupId ?? null));
+    for (const group of groups) {
+      const old = [...available].filter(row => row.recurrence_group_id === group);
+      const pending = sessions.flatMap((input, index) =>
+        !matches[index] && (input.recurrenceGroupId ?? null) === group ? [index] : []);
+      if (old.length === pending.length) {
+        pending.forEach((index, offset) => { matches[index] = old[offset]; });
+      }
+    }
+  }
+  return matches.map(row => {
+    return row ? { id: row.id, created_at: row.created_at } : {};
+  });
+}
+
 const map = (row: CohortRow): CohortResponse => ({
   organizationId: row.program.organization_id, organizationName: row.program.organization.name,
   id: row.id, programId: row.program_id, slug: row.slug, displayName: row.display_name,
@@ -394,12 +425,15 @@ const update = async (programId: number, cohortId: number, input: UpdateCohortIn
         select
       });
 
-      // Sessions 全量覆寫（如果有傳 sessions）
+      // Re-read under the cohort lock. Never accept client-supplied database IDs.
       if (input.sessions !== undefined) {
+        const previous = await tx.cohort_sessions.findMany({ where: { cohort_id: cohortId }, orderBy: { position: 'asc' } });
+        const identities = sessionIdentities(previous, input.sessions);
         await tx.cohort_sessions.deleteMany({ where: { cohort_id: cohortId } });
         if (input.sessions.length > 0 && !normalized.clearSessions) {
           await tx.cohort_sessions.createMany({
             data: input.sessions.map((s, i) => ({
+              ...identities[i],
               cohort_id: cohortId,
               session_date: date(s.sessionDate),
               start_time: toTime(s.startTime),
