@@ -128,3 +128,23 @@ it('stops a slow reconcile before issuing a write after the lock deadline', asyn
   await expect(reconcileCalendar(5, 'sub', 'primary', 'access', 'me@example.org', deadline)).rejects.toThrow('deadline');
   expect(client.patchEvent).not.toHaveBeenCalled();
 });
+
+it('preserves a shortened event that finished before cleanup after a lost response', async () => {
+  await sync();
+  const id = rows[0].event_id;
+  meetings = [{ ...meeting, ends_at: new Date('2099-01-01T11:30:00Z') }];
+  client.patchEvent.mockImplementationOnce(async (_, calendar, key, body) => {
+    events.set(key, { ...body, etag: calendar });
+    throw new Error('response lost');
+  });
+  await expect(sync()).rejects.toThrow('response lost');
+  meetings = [];
+  jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2099-01-01T11:31:00Z'));
+  try {
+    await sync();
+    expect(client.deleteEvent).not.toHaveBeenCalled();
+    expect(events.has(id)).toBe(true);
+  } finally {
+    jest.restoreAllMocks();
+  }
+});

@@ -130,6 +130,9 @@ export async function changeCalendar(userId: number, change: { enabled: boolean 
   if (!success) throw new ServiceUnavailableError('同步失敗，請重試');
 }
 
+// Match session validity: legacy NULL is active. Skip suspended members without
+// treating suspension as an exit that would remove existing Google events.
+const activeMember = { users: { OR: [{ is_active: true }, { is_active: null }] } };
 const delays = [15, 30, 60];
 
 /** Re-read under lock so a queued job cannot outlive pause or disconnect. */
@@ -137,7 +140,7 @@ export function syncCalendar(userId: number): Promise<void> {
   const deadline = Date.now() + 180_000;
   return serialized(userId, async tx => {
     const where = { user_id: userId };
-    const link = await tx.google_calendar_links.findUnique({ where });
+    const link = await tx.google_calendar_links.findFirst({ where: { ...where, ...activeMember } });
     if (!link?.enabled || !['idle', 'pending'].includes(link.status) || link.next_run.getTime() > Date.now()) return;
     try {
       await reconcileCalendar(userId, link.subject, link.calendar_id, await access(link), link.email, deadline);
@@ -164,7 +167,7 @@ export function startCalendarSync(): (() => void) | undefined {
     let delay = 5000;
     try {
       const due = await prisma.google_calendar_links.findMany({
-        where: { enabled: true, status: { in: ['idle', 'pending'] }, next_run: { lte: new Date() } },
+        where: { ...activeMember, enabled: true, status: { in: ['idle', 'pending'] }, next_run: { lte: new Date() } },
         orderBy: { next_run: 'asc' }, select: { user_id: true }, take: 3
       });
       const results = await Promise.allSettled(due.map(row => syncCalendar(row.user_id)));

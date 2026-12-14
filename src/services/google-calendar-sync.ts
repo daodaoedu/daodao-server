@@ -84,7 +84,14 @@ export async function reconcileCalendar(
   const meetings = await upcomingMeetings(userId);
   const account = { user_id: userId, subject };
   const mappings = prisma.google_calendar_events;
-  const existing = await mappings.findMany({ where: { ...account, ends_at: { gt: new Date() } } });
+  // A reschedule can succeed remotely before our ends_at update commits.
+  // Recover its original destination ID even if the previous end has passed.
+  const existing = await mappings.findMany({ where: {
+    ...account, OR: [
+      { ends_at: { gt: new Date() } },
+      { calendar_id: calendarId, session_id: { in: meetings.map(meeting => meeting.id) } }
+    ]
+  } });
   const destination = new Map(existing.filter(row => row.calendar_id === calendarId).map(row => [row.session_id, row]));
   const wanted = new Set(meetings.map(meeting => meeting.id));
 
@@ -105,6 +112,13 @@ export async function reconcileCalendar(
     if (!remote) {
       await insertEvent(accessToken, calendarId, row.event_id, body);
     } else if (!matches(remote, body)) {
+      // Keep the copy discoverable if Google accepts an extension but loses the
+      // response and the member leaves or switches calendars before retry.
+      if (meeting.ends_at.getTime() !== row.ends_at.getTime()) {
+        const latestEnd = meeting.ends_at > row.ends_at ? meeting.ends_at : row.ends_at;
+        await mappings.update({ where, data: { confirmed: false, ends_at: latestEnd } });
+        checkDeadline();
+      }
       await patchEvent(accessToken, calendarId, row.event_id, body, remote.etag);
     }
     if (!row.confirmed || row.ends_at.getTime() !== meeting.ends_at.getTime()) {
@@ -119,7 +133,24 @@ export async function reconcileCalendar(
     checkDeadline();
     const remote = await readOwned(accessToken, row);
     checkDeadline();
-    if (remote) await deleteEvent(accessToken, row.calendar_id, row.event_id, remote.etag);
+    if (remote) {
+      // An unconfirmed extension may not have reached Google. In that case
+      // the original, now historical copy must remain on its calendar.
+      if (!row.confirmed) {
+        const end = Date.parse(remote.end?.dateTime ?? '');
+        if (!Number.isFinite(end)) throw new Error('Cannot verify pending event end');
+        if (end <= Date.now()) {
+          await mappings.update({
+            where: { user_id_subject_calendar_id_session_id: {
+              ...account, calendar_id: row.calendar_id, session_id: row.session_id
+            } },
+            data: { ends_at: new Date(end), confirmed: true }
+          });
+          continue;
+        }
+      }
+      await deleteEvent(accessToken, row.calendar_id, row.event_id, remote.etag);
+    }
     await mappings.deleteMany({ where: { ...account, calendar_id: row.calendar_id, event_id: row.event_id, session_id: row.session_id } });
   }
 }

@@ -81,6 +81,30 @@ suite('Google Calendar membership and event identity', () => {
     expect(client.insertEvent).toHaveBeenCalledTimes(1);
     expect(client.patchEvent).toHaveBeenLastCalledWith('access', 'primary', eventId,
       expect.objectContaining({ start: { dateTime: '2099-06-03T10:00:00.000Z', timeZone: 'Asia/Taipei' } }), 'original');
+    // A successful PATCH can lose its response. Retry after the old end must still identify that copy.
+    await prisma.google_calendar_events.updateMany({
+      where: { user_id: user, event_id: eventId }, data: { ends_at: new Date('2020-01-01') }
+    });
+    const lastPatch = client.patchEvent.mock.calls[client.patchEvent.mock.calls.length - 1];
+    client.getEvent.mockResolvedValue({ ...lastPatch[3], etag: 'after-patch' });
+    await sync();
+    expect(client.insertEvent).toHaveBeenCalledTimes(1);
+    expect(await prisma.google_calendar_events.findFirstOrThrow({ where: { user_id: user } }))
+      .toMatchObject({ event_id: eventId, ends_at: new Date('2099-06-03T11:00:00Z') });
+    // Losing the response again, then leaving before retry, must still clean up the extended event.
+    await cohortService.update(program, cohort, {
+      sessions: [sessions[1], { ...session, sessionDate: '2099-06-04' }, ...sessions.slice(2)]
+    }, user);
+    client.patchEvent.mockImplementationOnce(async (_token, _calendar, _id, body) => {
+      client.getEvent.mockResolvedValue({ ...body, etag: 'after-extension' });
+      throw new Error('lost update response');
+    });
+    await expect(sync()).rejects.toThrow('lost update response');
+    // Simulate passing the previous June 3 end without waiting for wall time.
+    await prisma.google_calendar_events.updateMany({
+      where: { user_id: user, ends_at: new Date('2099-06-03T11:00:00Z') },
+      data: { ends_at: new Date('2020-01-01') }
+    });
     await prisma.google_calendar_events.create({ data: {
       user_id: user, subject: 'sub', calendar_id: 'primary', session_id: created.sessions[2].id,
       event_id: 'history', confirmed: true, ends_at: new Date('2020-01-01')
@@ -89,7 +113,7 @@ suite('Google Calendar membership and event identity', () => {
     await sync();
     await sync();
     expect(client.deleteEvent).toHaveBeenCalledTimes(1);
-    expect(client.deleteEvent).toHaveBeenCalledWith('access', 'primary', eventId, 'original');
+    expect(client.deleteEvent).toHaveBeenCalledWith('access', 'primary', eventId, 'after-extension');
     expect(await prisma.google_calendar_events.findMany({ where: { user_id: user } })).toEqual([expect.objectContaining({ event_id: 'history' })]);
   }, 60000);
 });

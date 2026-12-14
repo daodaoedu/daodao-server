@@ -134,6 +134,21 @@ suite('Calendar HTTP and durable job lifecycle', () => {
     }
   });
 
+  test('deactivation prevents already queued sync without removing events, reactivation resumes it', async () => {
+    await connect();
+    try {
+      await prisma.users.update({ where: { id: user }, data: { is_active: false } });
+      await syncCalendar(user);
+      expect(google.refreshAccessToken).not.toHaveBeenCalled();
+      expect(sync.reconcileCalendar).not.toHaveBeenCalled();
+      expect((await link()).status).toBe('pending');
+    } finally {
+      await prisma.users.update({ where: { id: user }, data: { is_active: true } });
+    }
+    await syncCalendar(user);
+    expect(sync.reconcileCalendar).toHaveBeenCalledTimes(1);
+  });
+
   test('bounded retries, manual retry, invalid grant stops subsequent API calls', async () => {
     await connect();
     jest.mocked(sync.reconcileCalendar).mockRejectedValue(new Error('outage'));
