@@ -56475,6 +56475,14 @@ paths:
                               type: integer
                               nullable: true
                               description: 打卡留言的目標打卡；實踐留言為 null
+                            visibility:
+                              type: string
+                              nullable: true
+                              enum:
+                                - public
+                                - private
+                                - null
+                              description: 留言可見性，無法判定時不得回覆
                             parentId:
                               type: integer
                               nullable: true
@@ -56509,6 +56517,7 @@ paths:
                             - source
                             - practiceId
                             - checkinId
+                            - visibility
                             - parentId
                             - body
                             - senderUserId
@@ -56642,6 +56651,18 @@ paths:
                   exclusiveMinimum: true
                   description: 指定留言在此打卡；不帶則留言在實踐。打卡不屬於該實踐時回 404，不會降級成實踐留言
                   example: 9
+                replyToCommentId:
+                  type: integer
+                  minimum: 0
+                  exclusiveMinimum: true
+                  maximum: 2147483647
+                  description: 所選可見留言或回覆的 ID。回覆沿用該筆可見性並掛在原始留言下
+                replyToVisibility:
+                  type: string
+                  enum:
+                    - public
+                    - private
+                  description: 畫面顯示的所選留言可見性，已變更時回 409
                 body:
                   type: string
                   minLength: 1
@@ -56696,6 +56717,14 @@ paths:
                         type: integer
                         nullable: true
                         description: 打卡留言的目標打卡；實踐留言為 null
+                      visibility:
+                        type: string
+                        nullable: true
+                        enum:
+                          - public
+                          - private
+                          - null
+                        description: 留言可見性，無法判定時不得回覆
                       parentId:
                         type: integer
                         nullable: true
@@ -56730,6 +56759,7 @@ paths:
                       - source
                       - practiceId
                       - checkinId
+                      - visibility
                       - parentId
                       - body
                       - senderUserId
@@ -56844,6 +56874,14 @@ paths:
                         type: integer
                         nullable: true
                         description: 打卡留言的目標打卡；實踐留言為 null
+                      visibility:
+                        type: string
+                        nullable: true
+                        enum:
+                          - public
+                          - private
+                          - null
+                        description: 留言可見性，無法判定時不得回覆
                       parentId:
                         type: integer
                         nullable: true
@@ -56878,6 +56916,7 @@ paths:
                       - source
                       - practiceId
                       - checkinId
+                      - visibility
                       - parentId
                       - body
                       - senderUserId
