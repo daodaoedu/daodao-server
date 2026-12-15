@@ -4,6 +4,7 @@ import { dateColumnDay, practiceGroupOptions } from '../utils/cohort-practice-st
 import type { ActivityType, CohortActivityDetail, CohortActivityItem, CohortActivityQuery, CohortActivityResponse, RhythmEventType } from '../validators/cohort-activity.validators';
 import { APP_TIMEZONE } from './cohort-run-state';
 import { prisma } from './database/prisma.service';
+import { listVisiblePracticeCommentsBatch } from './practice-comment-feed.service';
 
 /**
  * 場次「動態」（FRD frd-activity-outcome-org.md §3.1）：打卡、留言／回應、節奏變化三類事件合併成一條動態，
@@ -94,8 +95,7 @@ const eventsCte = (
       -- 打卡
       SELECT 'checkin'::text AS type, cr.id::text AS id, cr.created_at AS occurred_at, cr.user_id, cr.practice_id, cr.title AS practice_title,
              NULLIF(BTRIM(cr.note), '') AS summary, (NULLIF(BTRIM(cr.note), '') IS NOT NULL) AS has_text, cr.note AS detail,
-             jsonb_build_object('mood', cr.mood, 'imageCount', COALESCE(array_length(cr.image_urls, 1), 0),
-               'commentCount', (SELECT COUNT(*) FROM comments c WHERE c.target_type = 'checkin' AND c.target_id = cr.id)) AS meta
+             jsonb_build_object('mood', cr.mood, 'imageCount', COALESCE(array_length(cr.image_urls, 1), 0)) AS meta
       FROM checkin_rows cr ${includeOutOfPeriodCheckins ? Prisma.empty : Prisma.sql`WHERE cr.in_period`}
       UNION ALL
       -- 留言與回應（打卡底下的 comments；parent_id 有值＝回應）
@@ -187,6 +187,34 @@ const matchesKeyword = (item: CohortActivityItem, keyword: string): boolean => {
   return haystack.includes(keyword);
 };
 
+/**
+ * Use the same visible two-level threads as the focus drawer before search,
+ * statistics and pagination. Count all visible comments for a check-in even
+ * when the activity query excludes comment events or limits their dates.
+ * @param rows - scoped activity candidates
+ * @param actorId - verified organization member
+ * @returns visible activity rows with check-in counts
+ */
+const visibleActivityRows = async (rows: Row[], actorId: number): Promise<Row[]> => {
+  const practiceIds = new Set(rows.filter(row => row.type !== 'rhythm').map(row => row.practice_id));
+  if (!practiceIds.size) return rows;
+  const histories = await listVisiblePracticeCommentsBatch([...practiceIds], { id: actorId });
+  const visibleByCheckin = new Map<number, Set<number>>();
+  for (const history of histories.values()) {
+    for (const item of history) {
+      if (item.checkinId === null || item.commentId === null || !item.targetAvailable) continue;
+      const ids = visibleByCheckin.get(item.checkinId) ?? new Set<number>();
+      ids.add(item.commentId);
+      visibleByCheckin.set(item.checkinId, ids);
+    }
+  }
+  return rows.filter(row => row.type !== 'comment' ||
+    visibleByCheckin.get(Number(row.meta?.targetCheckinId))?.has(Number(row.id))
+  ).map(row => row.type === 'checkin'
+    ? { ...row, meta: { ...row.meta, commentCount: visibleByCheckin.get(Number(row.id))?.size ?? 0 } }
+    : row);
+};
+
 const list = async (programId: number, cohortId: number, actorId: number, query: CohortActivityQuery, now = new Date()): Promise<CohortActivityResponse> => {
   const { timezone } = await assertCohort(programId, cohortId, actorId);
   const range = resolveRange(query, timezone, now);
@@ -218,7 +246,8 @@ const list = async (programId: number, cohortId: number, actorId: number, query:
     startDate: dateColumnDay(row.start_date), endDate: dateColumnDay(row.end_date)
   })));
   // 關鍵字比對牽涉後端組出來的文案（心情、類型），在應用層做；一場次 7 天的動態量在千筆等級，可承受
-  const all = rows.map(toItem).filter(item => (keyword === null ? true : matchesKeyword(item, keyword)));
+  const visible = await visibleActivityRows(rows, actorId);
+  const all = visible.map(toItem).filter(item => (keyword === null ? true : matchesKeyword(item, keyword)));
   const stats = {
     checkins: all.filter(item => item.type === 'checkin').length,
     comments: all.filter(item => item.type === 'comment').length,
@@ -245,7 +274,7 @@ const get = async (programId: number, cohortId: number, actorId: number, type: A
     WITH ${eventsCte(cohortId, null, now, type === 'checkin')}
     SELECT e.* FROM enriched e WHERE e.type = ${type} AND e.id = ${activityId} LIMIT 1
   `);
-  const row = rows[0];
+  const [row] = await visibleActivityRows(rows, actorId);
   if (!row) throw new NotFoundError('找不到這筆動態');
   const item = toItem(row);
   let images: string[] = [];

@@ -23,6 +23,7 @@ export interface PracticeCommentFeedItem {
   practiceId: number;
   checkinId: number | null;
   parentId: number | null;
+  visibility: 'public' | 'private' | null;
   body: string;
   senderUserId: number | null;
   senderNickname: string | null;
@@ -64,6 +65,7 @@ export const toCommentFeedItem = (comment: FeedComment, practiceId: number, link
   practiceId,
   checkinId: comment.target_type === 'checkin' ? comment.target_id : null,
   parentId: comment.parent_id,
+  visibility: comment.visibility === 'public' || comment.visibility === 'private' ? comment.visibility : null,
   body: comment.content,
   senderUserId: comment.user_id,
   senderNickname: comment.users?.nickname ?? null,
@@ -89,6 +91,7 @@ export const toMessageFeedItem = (message: Omit<FeedMessage, 'original_checkin_i
   practiceId,
   checkinId: message.checkin_id ?? message.original_checkin_id ?? null,
   parentId: null,
+  visibility: null,
   body: message.body,
   senderUserId: message.sender_user_id,
   senderNickname: message.sender?.nickname ?? null,
@@ -200,7 +203,7 @@ export const listVisiblePracticeCommentsBatch = async (practiceIds: number[], vi
     const practiceId = practiceOfTopLevel(parent);
     if (practiceId === undefined || !topLevelVisible(parent, practiceId)) continue;
     if (!canViewCommentSubject(c, trustedViewer, targetOwner(c, practiceId), mentorParticipantIds)) continue;
-    push(practiceId, toCommentFeedItem(c, practiceId, null, targetAvailable(c, practiceId)));
+    push(practiceId, toCommentFeedItem(c, practiceId, linkedMessage.get(c.id)?.id ?? null, targetAvailable(c, practiceId)));
   }
   for (const m of messages) {
     if (m.practice_id === null || (m.comment_id !== null && linkedMessage.has(m.comment_id))) continue;
