@@ -106,6 +106,7 @@ const challengeController = { listMine: jest.fn((_req: Request, res: Response) =
 jest.mock('../controllers/challenge.controller', () => ({ challengeController }));
 
 jest.mock('../middleware/auth', () => ({
+  ...jest.requireActual('../middleware/auth'),
   authenticate: (req: Request, _res: Response, next: NextFunction): void => {
     req.user = { id: 42, _id: 'test-uuid' } as Request['user'];
     next();
