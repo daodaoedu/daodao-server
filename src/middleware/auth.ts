@@ -328,6 +328,12 @@ export const authenticateSession = (req: Request, res: Response, next: NextFunct
  * 優先順序：1. Cookie  2. Authorization header  3. Session
  */
 export const authenticateAny = (req: Request, res: Response, next: NextFunction): void => {
+  // 燈塔 MCP 管理委派已在前一層驗證過委派憑證並設定 req.user（僅 dev、僅白名單路由）
+  if (req.lighthouseMcpDelegated && req.user) {
+    next();
+    return;
+  }
+
   // 首先嘗試從 Cookie 或 Authorization header 取得 JWT
   const token = getAuthToken(req);
 
