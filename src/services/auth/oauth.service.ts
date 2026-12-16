@@ -166,7 +166,13 @@ if (authOptions) {
         if (tempUserResult.success && tempUserResult.data) {
           const userData = tempUserResult.data as { user: unknown; isNewUser: boolean };
           const user = userData.user as Express.User & { _isNewUser?: boolean };
-          await prisma.temp_users.update({ where: { id: user.id }, data: { verified_login_email: email } });
+          await prisma.temp_users.update({
+            where: { id: user.id },
+            data: {
+              verified_login_email: email,
+              ...(userData.isNewUser ? { google_registration_email: email } : {})
+            }
+          });
           user._isNewUser = userData.isNewUser;
           loggerService.info('Google OAuth - temp user', { profileId: profile.id, isNewUser: userData.isNewUser });
           return done(null, user);

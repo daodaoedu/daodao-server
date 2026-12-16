@@ -84,6 +84,7 @@ model contacts {
   line               String?  @db.VarChar(255)
   fb                 String?  @db.VarChar(255)
   threads            String?  @db.VarChar(255)
+  x                  String?  @db.VarChar(2048)
   linkedin           String?  @db.VarChar(255)
   github             String?  @db.VarChar(255)
   website            String?  @db.VarChar(2048)
@@ -748,6 +749,7 @@ model task {
 
 model temp_users {
   verified_login_email String? @db.VarChar(255)
+  google_registration_email String? @db.VarChar(255)
   id           Int      @id @default(autoincrement())
   google_id    String?  @unique @db.VarChar(255)
   email        String   @unique @db.VarChar(255)
@@ -850,6 +852,7 @@ model user_subscription {
 
 /// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
 model users {
+  contact_email String? @db.VarChar(255)
   google_calendar_oauth google_calendar_oauth?
   google_calendar_links google_calendar_links?
   google_calendar_events google_calendar_events[]
@@ -857,6 +860,7 @@ model users {
   survey_image_library survey_image_library[]
   survey_response_deletion_audits survey_response_deletion_audits[]
   verified_login_email String? @db.VarChar(255)
+  google_registration_email String? @db.VarChar(255)
   id                                   Int                        @id @default(autoincrement())
   external_id                          String?                    @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   mongo_id                             String                     @unique
@@ -884,11 +888,13 @@ model users {
   custom_id                            String?                    @db.VarChar(255)
   custom_id_created_at                 DateTime?                  @db.Timestamp(6)
   personal_slogan                      String?
+  professional_title                   String?                    @db.VarChar(80)
   referral_source                      String?                    @db.VarChar(255)
   custom_id_verified                   Boolean?                   @default(false)
   professional_field                   String?                    @db.VarChar(255)
   activity_stats_id                    Int?
   custom_position                      String?                    @db.VarChar(100)
+  is_email_public                      Boolean                    @default(false)
   hide_connections_count               Boolean                    @default(false)
   cohort_enrollments                   cohort_enrollments[]
   inspiration_decks                    inspiration_decks[]

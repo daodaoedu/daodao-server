@@ -1,6 +1,6 @@
 {
   "postgresImage": "postgres:16-alpine",
   "storageRepository": "daodaoedu/daodao-storage",
-  "storageRef": "4b4f85aa00a024df1675c5c4ce7444579570001d",
+  "storageRef": "455dd56495dccc580620de991599f4d55b2cf640",
   "schemaDirectory": "schema"
 }

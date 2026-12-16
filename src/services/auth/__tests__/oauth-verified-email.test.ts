@@ -48,8 +48,16 @@ describe('Google callback trusted Email persistence', () => {
     findOrCreateTempUser.mockResolvedValue({ success: true, data: { user: { id: 13 }, isNewUser: true } });
     const done = jest.fn();
     await googleVerify('', '', profile(true), done);
-    expect(prismaMock.temp_users.update).toHaveBeenCalledWith({ where: { id: 13 }, data: { verified_login_email: 'owner@example.com' } });
+    expect(prismaMock.temp_users.update).toHaveBeenCalledWith({ where: { id: 13 }, data: { google_registration_email: 'owner@example.com', verified_login_email: 'owner@example.com' } });
     expect(done).toHaveBeenCalledWith(null, expect.objectContaining({ id: 13, _isNewUser: true }));
+  });
+  it('does not replace the original Google address on repeated temporary login', async () => {
+    findUserByGoogleIdentity.mockResolvedValue({ success: true, data: null });
+    findOrCreateTempUser.mockResolvedValue({ success: true, data: { user: { id: 13 }, isNewUser: false } });
+    await googleVerify('', '', profile(true), jest.fn());
+    expect(prismaMock.temp_users.update).toHaveBeenLastCalledWith({
+      where: { id: 13 }, data: { verified_login_email: 'owner@example.com' }
+    });
   });
   it('sends welcome only for the committed first verification transition, including repeated stale logins', async () => {
     findUserByGoogleIdentity.mockResolvedValue({ success: true, data: { user: { id: 42, verified: false, roles: { name: 'User' } } } });

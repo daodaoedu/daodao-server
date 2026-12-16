@@ -100,6 +100,7 @@ describe('Auth Service', () => {
     fb: null,
     // New fields added to contacts table
     threads: null,
+    x: null,
     linkedin: null,
     github: null,
     website: null,
@@ -110,6 +111,7 @@ describe('Auth Service', () => {
   const createTestTempUser = (overrides = {}) => ({
     id: 1,
     verified_login_email: null,
+    google_registration_email: null,
     google_id: 'google-123',
     apple_id: null,
     email: 'temp@example.com',
