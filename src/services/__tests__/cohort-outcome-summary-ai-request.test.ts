@@ -23,9 +23,9 @@ const arrangeGeneratableCohort = (): void => {
     .mockResolvedValueOnce([{ user_id: 7, note: '讀完第一章', mood: 'good', created_at: createdAt, practices: { title: '晨讀', practice_templates: null } }] as never);
   prismaMock.comments.findMany.mockResolvedValue([] as never);
   prismaMock.$transaction.mockResolvedValue({
-    id: 1, version: 1, source: 'platform_ai', content: '這一期大家很投入', provider: 'groq', model_name: 'm', generated_at: createdAt, is_current: true, created_at: createdAt, creator: { id: 42, nickname: '帶領人' }
+    id: 1, version: 1, source: 'platform_ai', content: '這一期大家很投入', provider: 'cloudflare', model_name: 'm', generated_at: createdAt, is_current: true, created_at: createdAt, creator: { id: 42, nickname: '帶領人' }
   } as never);
-  (aiBackendClient.post as jest.Mock).mockResolvedValue({ summary: '這一期大家很投入', provider: 'groq', model: 'm' });
+  (aiBackendClient.post as jest.Mock).mockResolvedValue({ summary: '這一期大家很投入', provider: 'cloudflare', model: 'm' });
 };
 
 describe('cohort summary request to ai-backend (#239)', () => {

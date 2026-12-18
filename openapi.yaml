@@ -55348,9 +55348,8 @@ paths:
                           - openai
                           - anthropic
                           - gemini
-                          - groq
                           - openrouter
-                        description: AI provider：openai | anthropic | gemini | groq | openrouter
+                        description: AI provider：openai | anthropic | gemini | openrouter
                       status:
                         type: string
                         enum:
@@ -55486,10 +55485,9 @@ paths:
                     - openai
                     - anthropic
                     - gemini
-                    - groq
                     - openrouter
                   default: openai
-                  description: AI provider：openai | anthropic | gemini | groq | openrouter
+                  description: AI provider：openai | anthropic | gemini | openrouter
                 apiKey:
                   type: string
                   minLength: 8
@@ -55521,9 +55519,8 @@ paths:
                           - openai
                           - anthropic
                           - gemini
-                          - groq
                           - openrouter
-                        description: AI provider：openai | anthropic | gemini | groq | openrouter
+                        description: AI provider：openai | anthropic | gemini | openrouter
                       status:
                         type: string
                         enum:
@@ -55671,9 +55668,8 @@ paths:
                           - openai
                           - anthropic
                           - gemini
-                          - groq
                           - openrouter
-                        description: AI provider：openai | anthropic | gemini | groq | openrouter
+                        description: AI provider：openai | anthropic | gemini | openrouter
                       status:
                         type: string
                         enum:
@@ -55822,9 +55818,8 @@ paths:
                           - openai
                           - anthropic
                           - gemini
-                          - groq
                           - openrouter
-                        description: AI provider：openai | anthropic | gemini | groq | openrouter
+                        description: AI provider：openai | anthropic | gemini | openrouter
                       status:
                         type: string
                         enum:
@@ -58508,9 +58503,8 @@ paths:
                                   - openai
                                   - anthropic
                                   - gemini
-                                  - groq
                                   - openrouter
-                                description: AI provider：openai | anthropic | gemini | groq | openrouter
+                                description: AI provider：openai | anthropic | gemini | openrouter
                               keyLast4:
                                 type: string
                                 nullable: true

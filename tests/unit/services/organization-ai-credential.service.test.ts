@@ -1,3 +1,5 @@
+import '@/config/openapi-registry';
+import { setOrganizationAiCredentialSchema } from '@/validators/organization-ai-credential.validators';
 import { prismaMock, setupTransactionMock } from '@tests/utils/prisma-mock';
 jest.mock('@/services/database/prisma.service', () => ({ prisma: prismaMock }));
 import { organizationAiCredentialService } from '@/services/organization-ai-credential.service';
@@ -50,11 +52,25 @@ describe('organizationAiCredentialService', () => {
     allow();
     let stored: Record<string, unknown> = {};
     prismaMock.organization_ai_credentials.upsert.mockImplementation((async (args: { create: Record<string, unknown> }) => { stored = args.create; return { ...args.create, organization_id: 1, updated_at: null, updated_by: 42 }; }) as never);
-    await organizationAiCredentialService.set(1, 42, { provider: 'groq', apiKey: 'gsk_secret_value_9999' });
+    await organizationAiCredentialService.set(1, 42, { provider: 'openrouter', apiKey: 'sk-test-value-9999' });
     prismaMock.organization_ai_credentials.findUnique.mockResolvedValue(stored as never);
-    expect(await organizationAiCredentialService.resolveApiKey(1)).toEqual({ provider: 'groq', apiKey: 'gsk_secret_value_9999' });
+    expect(await organizationAiCredentialService.resolveApiKey(1)).toEqual({ provider: 'openrouter', apiKey: 'sk-test-value-9999' });
     prismaMock.organization_ai_credentials.findUnique.mockResolvedValue({ ...stored, status: 'disabled' } as never);
     expect(await organizationAiCredentialService.resolveApiKey(1)).toBeNull();
+  });
+
+  it('rejects new Groq keys and never sends an old Groq key to another provider', async () => {
+    allow();
+    expect(setOrganizationAiCredentialSchema.safeParse({ provider: 'groq', apiKey: 'test-only-key' }).success).toBe(false);
+    const legacy = encryptEnvelope('test-only-key', 'lighthouse-ai-credential:v1:1', { activeVersion: 'v1', keys: new Map([['v1', Buffer.alloc(32, 7)]]) });
+    prismaMock.organization_ai_credentials.findUnique.mockResolvedValue({
+      organization_id: 1, provider: 'groq', status: 'verified', key_last4: '-key',
+      api_key_ciphertext: legacy.ciphertext, encryption_iv: legacy.iv, encryption_auth_tag: legacy.authTag, encryption_version: legacy.version
+    } as never);
+    expect(await organizationAiCredentialService.get(1, 42)).toMatchObject({ status: 'unset', keyLast4: null });
+    expect(await organizationAiCredentialService.resolveApiKey(1)).toBeNull();
+    await expect(organizationAiCredentialService.test(1, 42)).rejects.toBeInstanceOf(ConflictError);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('refuses to test an empty key with the FRD wording', async () => {

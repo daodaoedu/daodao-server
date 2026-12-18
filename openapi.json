@@ -84183,10 +84183,9 @@
                             "openai",
                             "anthropic",
                             "gemini",
-                            "groq",
                             "openrouter"
                           ],
-                          "description": "AI provider：openai | anthropic | gemini | groq | openrouter"
+                          "description": "AI provider：openai | anthropic | gemini | openrouter"
                         },
                         "status": {
                           "type": "string",
@@ -84395,11 +84394,10 @@
                       "openai",
                       "anthropic",
                       "gemini",
-                      "groq",
                       "openrouter"
                     ],
                     "default": "openai",
-                    "description": "AI provider：openai | anthropic | gemini | groq | openrouter"
+                    "description": "AI provider：openai | anthropic | gemini | openrouter"
                   },
                   "apiKey": {
                     "type": "string",
@@ -84442,10 +84440,9 @@
                             "openai",
                             "anthropic",
                             "gemini",
-                            "groq",
                             "openrouter"
                           ],
-                          "description": "AI provider：openai | anthropic | gemini | groq | openrouter"
+                          "description": "AI provider：openai | anthropic | gemini | openrouter"
                         },
                         "status": {
                           "type": "string",
@@ -84669,10 +84666,9 @@
                             "openai",
                             "anthropic",
                             "gemini",
-                            "groq",
                             "openrouter"
                           ],
-                          "description": "AI provider：openai | anthropic | gemini | groq | openrouter"
+                          "description": "AI provider：openai | anthropic | gemini | openrouter"
                         },
                         "status": {
                           "type": "string",
@@ -84898,10 +84894,9 @@
                             "openai",
                             "anthropic",
                             "gemini",
-                            "groq",
                             "openrouter"
                           ],
-                          "description": "AI provider：openai | anthropic | gemini | groq | openrouter"
+                          "description": "AI provider：openai | anthropic | gemini | openrouter"
                         },
                         "status": {
                           "type": "string",
@@ -88798,10 +88793,9 @@
                                     "openai",
                                     "anthropic",
                                     "gemini",
-                                    "groq",
                                     "openrouter"
                                   ],
-                                  "description": "AI provider：openai | anthropic | gemini | groq | openrouter"
+                                  "description": "AI provider：openai | anthropic | gemini | openrouter"
                                 },
                                 "keyLast4": {
                                   "type": "string",

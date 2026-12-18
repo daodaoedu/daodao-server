@@ -1,5 +1,5 @@
 import { getLighthouseAiCredentialEncryptionConfig } from '../config/envelope-encryption.config';
-import { AI_PROVIDER_PROBE_TIMEOUT_MS, AI_PROVIDER_PROBES, type AiCredentialProvider, type AiCredentialStatus } from '../constants/ai-provider';
+import { AI_PROVIDER_PROBE_TIMEOUT_MS, AI_PROVIDER_PROBES, isAiCredentialProvider, type AiCredentialProvider, type AiCredentialStatus } from '../constants/ai-provider';
 import { LIGHTHOUSE_AUDIT_ACTIONS } from '../constants/audit-action';
 import type { EnvelopeEncryptionConfig } from '../config/envelope-encryption.config';
 import { ConflictError, ForbiddenError, ServiceUnavailableError } from '../middleware/error.middleware';
@@ -23,7 +23,6 @@ const select = {
 
 type Row = { organization_id: number; provider: string; status: string; key_last4: string | null; last_tested_at: Date | null; last_test_error: string | null; updated_at: Date | null; updated_by: number | null };
 
-const asProvider = (value: string): AiCredentialProvider => (value in AI_PROVIDER_PROBES ? (value as AiCredentialProvider) : 'openai');
 const asStatus = (value: string): AiCredentialStatus => (['unset', 'set', 'verified', 'invalid', 'disabled'].includes(value) ? (value as AiCredentialStatus) : 'unset');
 
 const aad = lighthouseAiCredentialAad;
@@ -46,8 +45,8 @@ const keyring = (): EnvelopeEncryptionConfig => {
 
 const empty = (organizationId: number): OrganizationAiCredentialResponse => ({ organizationId, provider: 'openai', status: 'unset', keyLast4: null, lastTestedAt: null, lastTestError: null, updatedAt: null, updatedBy: null });
 
-const map = (row: Row): OrganizationAiCredentialResponse => ({
-  organizationId: row.organization_id, provider: asProvider(row.provider), status: asStatus(row.status), keyLast4: row.key_last4,
+const map = (row: Row): OrganizationAiCredentialResponse => !isAiCredentialProvider(row.provider) ? empty(row.organization_id) : ({
+  organizationId: row.organization_id, provider: row.provider, status: asStatus(row.status), keyLast4: row.key_last4,
   lastTestedAt: row.last_tested_at, lastTestError: row.last_test_error, updatedAt: row.updated_at, updatedBy: row.updated_by
 });
 
@@ -108,7 +107,7 @@ const resolveApiKey = async (organizationId: number): Promise<{ provider: AiCred
     where: { organization_id: organizationId },
     select: { provider: true, status: true, api_key_ciphertext: true, encryption_iv: true, encryption_auth_tag: true, encryption_version: true }
   });
-  if (!row || row.status === 'unset' || row.status === 'disabled' || !row.api_key_ciphertext) return null;
+  if (!row || !isAiCredentialProvider(row.provider) || row.status === 'unset' || row.status === 'disabled' || !row.api_key_ciphertext) return null;
   const config = keyring();
   let apiKey: string;
   try {
@@ -122,7 +121,7 @@ const resolveApiKey = async (organizationId: number): Promise<{ provider: AiCred
     loggerService.warn('lighthouse-ai-credential: stored credential cannot be decrypted with the configured keyring', { organizationId, encryptionVersion: row.encryption_version });
     throw new ConflictError(AI_CREDENTIAL_UNREADABLE_MESSAGE);
   }
-  return { provider: asProvider(row.provider), apiKey };
+  return { provider: row.provider, apiKey };
 };
 
 /** 錯誤摘要去識別化：不帶 key、截 200 字 */

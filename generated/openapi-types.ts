@@ -24021,10 +24021,10 @@ export interface paths {
                             data: {
                                 organizationId: number;
                                 /**
-                                 * @description AI provider：openai | anthropic | gemini | groq | openrouter
+                                 * @description AI provider：openai | anthropic | gemini | openrouter
                                  * @enum {string}
                                  */
-                                provider: "openai" | "anthropic" | "gemini" | "groq" | "openrouter";
+                                provider: "openai" | "anthropic" | "gemini" | "openrouter";
                                 /**
                                  * @description unset（未設定）| set（已設定未測）| verified（測試成功）| invalid（測試失敗）| disabled（停用）
                                  * @enum {string}
@@ -24113,11 +24113,11 @@ export interface paths {
                 content: {
                     "application/json": {
                         /**
-                         * @description AI provider：openai | anthropic | gemini | groq | openrouter
+                         * @description AI provider：openai | anthropic | gemini | openrouter
                          * @default openai
                          * @enum {string}
                          */
-                        provider?: "openai" | "anthropic" | "gemini" | "groq" | "openrouter";
+                        provider?: "openai" | "anthropic" | "gemini" | "openrouter";
                         /** @example sk-... */
                         apiKey: string;
                     };
@@ -24140,10 +24140,10 @@ export interface paths {
                             data: {
                                 organizationId: number;
                                 /**
-                                 * @description AI provider：openai | anthropic | gemini | groq | openrouter
+                                 * @description AI provider：openai | anthropic | gemini | openrouter
                                  * @enum {string}
                                  */
-                                provider: "openai" | "anthropic" | "gemini" | "groq" | "openrouter";
+                                provider: "openai" | "anthropic" | "gemini" | "openrouter";
                                 /**
                                  * @description unset（未設定）| set（已設定未測）| verified（測試成功）| invalid（測試失敗）| disabled（停用）
                                  * @enum {string}
@@ -24247,10 +24247,10 @@ export interface paths {
                             data: {
                                 organizationId: number;
                                 /**
-                                 * @description AI provider：openai | anthropic | gemini | groq | openrouter
+                                 * @description AI provider：openai | anthropic | gemini | openrouter
                                  * @enum {string}
                                  */
-                                provider: "openai" | "anthropic" | "gemini" | "groq" | "openrouter";
+                                provider: "openai" | "anthropic" | "gemini" | "openrouter";
                                 /**
                                  * @description unset（未設定）| set（已設定未測）| verified（測試成功）| invalid（測試失敗）| disabled（停用）
                                  * @enum {string}
@@ -24367,10 +24367,10 @@ export interface paths {
                             data: {
                                 organizationId: number;
                                 /**
-                                 * @description AI provider：openai | anthropic | gemini | groq | openrouter
+                                 * @description AI provider：openai | anthropic | gemini | openrouter
                                  * @enum {string}
                                  */
-                                provider: "openai" | "anthropic" | "gemini" | "groq" | "openrouter";
+                                provider: "openai" | "anthropic" | "gemini" | "openrouter";
                                 /**
                                  * @description unset（未設定）| set（已設定未測）| verified（測試成功）| invalid（測試失敗）| disabled（停用）
                                  * @enum {string}
@@ -26030,10 +26030,10 @@ export interface paths {
                                          */
                                         status: "unset" | "set" | "verified" | "invalid" | "disabled";
                                         /**
-                                         * @description AI provider：openai | anthropic | gemini | groq | openrouter
+                                         * @description AI provider：openai | anthropic | gemini | openrouter
                                          * @enum {string}
                                          */
-                                        provider: "openai" | "anthropic" | "gemini" | "groq" | "openrouter";
+                                        provider: "openai" | "anthropic" | "gemini" | "openrouter";
                                         keyLast4: string | null;
                                     };
                                     platformDailyLimit: number;

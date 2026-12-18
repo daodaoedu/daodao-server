@@ -1,4 +1,5 @@
 import { Prisma } from '../../generated/prisma';
+import { isAiCredentialProvider } from '../constants/ai-provider';
 import { LIGHTHOUSE_AUDIT_ACTIONS } from '../constants/audit-action';
 import { ConflictError, ForbiddenError, NotFoundError, TooManyRequestsError } from '../middleware/error.middleware';
 import type { AuthUser } from '../types/comment.types';
@@ -108,7 +109,7 @@ const get = async (programId: number, cohortId: number, actor: number | AuthUser
   const viewer = toViewer(actor);
   const cohort = await assertCoach(programId, cohortId, viewer.id);
   const timezone = cohort.program.organization.timezone || APP_TIMEZONE;
-  const [data, participants, people, summaries, credential, finalSnapshot, usedToday] = await Promise.all([
+  const [data, participants, people, summaries, storedCredential, finalSnapshot, usedToday] = await Promise.all([
     loadCohortPracticeData(cohortId, viewer),
     prisma.cohort_enrollments.count({ where: { cohort_id: cohortId, status: 'joined', role: 'member' } }),
     prisma.users.findMany({ where: { practices: { some: { cohort_id: cohortId, deleted_at: null } } }, select: { id: true, nickname: true, contacts: { select: { photo_url: true } } } }),
@@ -117,6 +118,7 @@ const get = async (programId: number, cohortId: number, actor: number | AuthUser
     prisma.cohort_stat_snapshots.findFirst({ where: { cohort_id: cohortId, kind: 'final' }, orderBy: { computed_at: 'desc' }, select: { computed_at: true } }),
     platformUsedToday(cohortId, timezone, now)
   ]);
+  const credential = storedCredential && isAiCredentialProvider(storedCredential.provider) ? storedCredential : null;
   const practiceById = new Map(data.practices.map(practice => [practice.id, practice]));
   const inPeriod = data.checkins.filter(checkin => { const practice = practiceById.get(checkin.practiceId); return practice !== undefined && isWithinPracticePeriod(checkin, practice); });
   const metrics = commentMetrics(data.comments, null, timezone);
