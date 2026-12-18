@@ -94,6 +94,14 @@ describe('cohortOutcomeService', () => {
     expect(JSON.stringify(result)).not.toMatch(/absent|ranking|rank/);
   });
 
+  it('does not advertise a retired provider as a verified own key', async () => {
+    allow();
+    seedOutcome();
+    prismaMock.organization_ai_credentials.findUnique.mockResolvedValue({ status: 'verified', provider: 'groq', key_last4: 'ABCD' } as never);
+    const result = await cohortOutcomeService.get(2, 8, 42, now);
+    expect(result.ai.ownKey).toEqual({ status: 'unset', provider: 'openai', keyLast4: null });
+  });
+
   it('404s on unknown cohorts', async () => {
     prismaMock.cohorts.findFirst.mockResolvedValue(null);
     await expect(cohortOutcomeService.get(2, 99, 42, now)).rejects.toBeInstanceOf(NotFoundError);

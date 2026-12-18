@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AI_CREDENTIAL_PROVIDERS, AI_CREDENTIAL_STATUSES } from '../constants/ai-provider';
 
-export const aiCredentialProviderSchema = z.enum(AI_CREDENTIAL_PROVIDERS).openapi({ description: 'AI provider：openai | anthropic | gemini | groq | openrouter' });
+export const aiCredentialProviderSchema = z.enum(AI_CREDENTIAL_PROVIDERS).openapi({ description: `AI provider：${AI_CREDENTIAL_PROVIDERS.join(' | ')}` });
 export const aiCredentialStatusSchema = z.enum(AI_CREDENTIAL_STATUSES).openapi({ description: 'unset（未設定）| set（已設定未測）| verified（測試成功）| invalid（測試失敗）| disabled（停用）' });
 
 /** PUT：存 key。key 只進不出，回應永遠不含明文 */
