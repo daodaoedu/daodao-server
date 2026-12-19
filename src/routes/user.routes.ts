@@ -51,6 +51,11 @@ import {
   preferencesQuerySchema,
   updatePreferencesSchema
 } from '../validators/me.validators';
+import {
+  profilePortfolioSchema,
+  replaceServicesSchema,
+  servicesResponseSchema
+} from '../validators/profile-portfolio.validator';
 import { userFollowRouter } from './follow.routes';
 
 const router = Router();
@@ -706,6 +711,33 @@ router.get('/preferences/available',
   userController.getAvailablePreferences as RequestHandler
 );
 
+registry.registerPath({
+  method: 'put',
+  path: '/api/v1/users/me/portfolio/services',
+  tags: ['Users'],
+  summary: '燈塔夥伴替換自己的作品集服務',
+  security: [{ bearerAuth: [] }],
+  request: {
+    body: { required: true, content: { 'application/json': { schema: replaceServicesSchema } } }
+  },
+  responses: {
+    200: {
+      description: '已儲存服務',
+      content: { 'application/json': { schema: servicesResponseSchema } }
+    },
+    400: { $ref: '#/components/responses/BadRequestError' },
+    401: { $ref: '#/components/responses/UnauthorizedError' },
+    403: { $ref: '#/components/responses/ForbiddenError' },
+    500: { $ref: '#/components/responses/InternalServerError' }
+  }
+});
+
+router.put('/me/portfolio/services',
+  authenticate,
+  validate(replaceServicesSchema, 'body'),
+  userController.updateProfileServices as RequestHandler
+);
+
 /**
  * GET /api/v1/users/profile/{identifier} - 取得 Profile 聚合資料
  */
@@ -743,6 +775,7 @@ registry.registerPath({
               recentPracticeCount: z.number(),
               commonCirclesCount: z.number().nullable(),
               hideConnectionsCount: z.boolean(),
+              portfolio: profilePortfolioSchema,
               publicEmailStatus: z.enum(['private', 'empty', 'available']).openapi({
                 description: 'private 未同意或非公開檔案，empty 已同意但無有效地址，available 有可公開的聯絡信箱',
                 example: 'available'

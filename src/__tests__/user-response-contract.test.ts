@@ -94,6 +94,9 @@ jest.mock('../services/user.service', () => ({
   getUserConnectionsCount: jest.fn().mockResolvedValue(0)
 }));
 const findProfile = jest.fn();
+jest.mock('../services/profile-portfolio.service', () => ({
+  getProfilePortfolio: jest.fn().mockResolvedValue({ partner: false, recent: [], past: [] })
+}));
 
 jest.mock('../services/database/prisma.service', () => ({
   prisma: { users: { findFirst: findProfile } }
@@ -236,6 +239,19 @@ describe('public profile (GET /users/:id)', () => {
 });
 
 describe('public contact data', () => {
+  it('hides private cities on list, UUID and custom ID reads without changing owner settings', async () => {
+    const hidden = { ...mockUser, isOpenLocation: false };
+    service.getAllUsers.mockResolvedValue({ ...paginatedResult, data: [hidden] });
+    service.getOneUser.mockResolvedValue({ ...successResult, data: hidden });
+    service.getUserByCustomId.mockResolvedValue({ ...successResult, data: hidden });
+    for (const url of ['/api/v1/users', '/api/v1/users/123e4567-e89b-12d3-a456-426614174000', '/api/v1/users/custom-id/testuser']) {
+      const res = await request(app).get(url).expect(200);
+      const user = Array.isArray(res.body.data) ? res.body.data[0] : res.body.data;
+      expect(user).toMatchObject({ location: null, locationNameZh: null, locationNameEn: null });
+    }
+    expect(hidden.location).toBe('taipei_city');
+  });
+
   it.each([
     ['/api/v1/users', true],
     ['/api/v1/users/123e4567-e89b-12d3-a456-426614174000', false],

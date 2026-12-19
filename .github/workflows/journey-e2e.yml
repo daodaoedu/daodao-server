@@ -27,7 +27,7 @@
         "caller_sha": "${{ github.event.pull_request.head.sha }}",
         "base_sha": "${{ github.event.pull_request.base.sha }}",
         "mode": "local",
-        "revisions": "{\"daodao-storage\":\"455dd56495dccc580620de991599f4d55b2cf640\",\"daodao-f2e\":\"77b7e99aa36527c805065ed8277b923e00c183b6\"}"
+        "revisions": "{\"daodao-storage\":\"281e4630f3a903da1cddbdcf6f198e231d6edf4e\",\"daodao-f2e\":\"77b7e99aa36527c805065ed8277b923e00c183b6\"}"
       },
       "secrets": {
         "CROSS_REPO_TOKEN": "${{ secrets.JOURNEY_CROSS_REPO_TOKEN }}"

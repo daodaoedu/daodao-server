@@ -46391,6 +46391,7 @@ export interface paths {
                                     github: string | null;
                                     website: string | null;
                                 };
+                                portfolio: components["schemas"]["ProfilePortfolio"];
                             };
                             timestamp: string;
                         };
@@ -47230,6 +47231,123 @@ export interface paths {
             };
         };
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/portfolio/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 燈塔夥伴替換自己的作品集服務 */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReplaceProfileServices"];
+                };
+            };
+            responses: {
+                /** @description 已儲存服務 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description Indicates successful API response
+                             * @enum {boolean}
+                             */
+                            success: true;
+                            /** @description The main response data */
+                            data: {
+                                services: {
+                                    /**
+                                     * @description 服務名稱
+                                     * @example 職涯諮詢
+                                     */
+                                    name: string;
+                                    /**
+                                     * @description 服務簡介
+                                     * @example 一起規劃職涯下一步
+                                     */
+                                    description: string;
+                                }[];
+                            };
+                            /**
+                             * Format: date-time
+                             * @description ISO 8601 timestamp of the response
+                             */
+                            timestamp: string;
+                            /**
+                             * @description Optional metadata about the response
+                             * @example {
+                             *       "searchQuery": "JavaScript教程",
+                             *       "searchTime": 45,
+                             *       "cacheHit": false,
+                             *       "processingTime": 123.5,
+                             *       "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
+                             *     }
+                             * @example {
+                             *       "categoryCounts": {
+                             *         "前端開發": 25,
+                             *         "後端開發": 18,
+                             *         "資料科學": 12
+                             *       },
+                             *       "filters": {
+                             *         "difficulty": "intermediate",
+                             *         "language": "zh-TW"
+                             *       }
+                             *     }
+                             */
+                            meta?: {
+                                /** @description Search query used for filtering results */
+                                searchQuery?: string;
+                                /** @description Time taken to execute the search query in milliseconds */
+                                searchTime?: number;
+                                /** @description Applied filters for the request */
+                                filters?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Count of items per category */
+                                categoryCounts?: {
+                                    [key: string]: number;
+                                };
+                                /** @description Aggregated statistical data */
+                                aggregateData?: {
+                                    [key: string]: unknown;
+                                };
+                                /** @description Unique identifier for request tracking */
+                                requestId?: string;
+                                /** @description Whether the response was served from cache */
+                                cacheHit?: boolean;
+                                /** @description Total processing time in milliseconds */
+                                processingTime?: number;
+                            } & {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                400: components["responses"]["BadRequestError"];
+                401: components["responses"]["UnauthorizedError"];
+                403: components["responses"]["ForbiddenError"];
+                500: components["responses"]["InternalServerError"];
+            };
+        };
         post?: never;
         delete?: never;
         options?: never;
@@ -62447,6 +62565,105 @@ export interface components {
              * @example 2024-01-20T14:25:00.000Z
              */
             updatedDate: string;
+        };
+        ReplaceProfileServices: {
+            /**
+             * Format: uuid
+             * @description 頁面所屬外部 ID，必須與登入者一致
+             * @example 550e8400-e29b-41d4-a716-446655440000
+             */
+            profileId: string;
+            /**
+             * @description 完整服務清單，空陣列代表移除全部
+             * @example []
+             */
+            services: {
+                /**
+                 * @description 服務名稱
+                 * @example 職涯諮詢
+                 */
+                name: string;
+                /**
+                 * @description 服務簡介
+                 * @example 一起規劃職涯下一步
+                 */
+                description: string;
+            }[];
+        };
+        ProfilePortfolio: {
+            /**
+             * @description 可展示的燈塔夥伴身分
+             * @example true
+             */
+            partner: boolean;
+            /**
+             * @description 已儲存服務
+             * @example []
+             */
+            services: {
+                /**
+                 * @description 服務名稱
+                 * @example 職涯諮詢
+                 */
+                name: string;
+                /**
+                 * @description 服務簡介
+                 * @example 一起規劃職涯下一步
+                 */
+                description: string;
+            }[];
+            /**
+             * @description 近期公開活動
+             * @example []
+             */
+            recent: components["schemas"]["ProfilePortfolioEvent"][];
+            /**
+             * @description 過往公開活動
+             * @example []
+             */
+            past: components["schemas"]["ProfilePortfolioEvent"][];
+            /**
+             * @description 公開過往場次數
+             * @example 2
+             */
+            pastCount?: number;
+            /**
+             * @description 公開過往場次去重已加入人數，資料不完整時省略
+             * @example 0
+             */
+            joined?: number;
+        };
+        ProfilePortfolioEvent: {
+            /**
+             * @description 公開活動詳情 ID
+             * @example 85
+             */
+            id: number;
+            /**
+             * @description 場次標題
+             * @example 讀書會
+             */
+            title: string;
+            /**
+             * @description 開始日期
+             * @example 2026-12-10
+             */
+            start: string;
+            /**
+             * @description 結束日期
+             * @example 2026-12-12
+             */
+            end: string;
+            /**
+             * @description 場次簡介
+             * @example 共同讀書
+             */
+            description?: string;
+            /**
+             * @description 活動形式
+             * @example sync,physical
+             */
+            format?: string;
         };
     };
     responses: {
