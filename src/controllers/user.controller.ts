@@ -7,6 +7,9 @@ import { Request, Response } from 'express';
 import { validate as isUuid } from 'uuid';
 import type { Prisma } from '../../generated/prisma';
 import { userService, getCommonCirclesCount, getUserConnectionsCount } from '../services/user.service';
+import { getProfilePortfolio } from '../services/profile-portfolio.service';
+import { readProfileServices, replaceProfileServices } from '../services/profile-services.service';
+import { profilePortfolioSchema } from '../validators/profile-portfolio.validator';
 import { getRecentPracticeCount } from '../services/practice.service';
 import {
   UserQueryParams,
@@ -41,6 +44,7 @@ import {
 import {
   NotFoundError,
   BadRequestError,
+  UnauthorizedError,
   ForbiddenError
 } from '../middleware/error.middleware';
 import { asyncHandler } from '../middleware/error.middleware';
@@ -472,6 +476,20 @@ export const getSettingsSummary = asyncHandler(async (req: Request, res: Respons
   res.json(result);
 });
 
+/** 僅以登入者 ID 寫入。頁面上的外部 ID 用來防止切換帳號後誤存。 */
+export const updateProfileServices = asyncHandler(async (req: Request, res: Response) => {
+  const actor = req.user;
+  if (!actor?.id || !actor._id || actor.isTemp) {
+    throw new UnauthorizedError('請先登入正式帳號');
+  }
+  if (actor._id !== req.body.profileId) {
+    throw new ForbiddenError('只能編輯自己的服務');
+  }
+
+  const services = await replaceProfileServices(actor.id, req.body.services);
+  res.set('Cache-Control', 'no-store').json(createSuccessResponse({ services }));
+});
+
 /**
  * 取得 Profile 聚合資料
  * GET /api/v1/users/profile/:identifier
@@ -515,7 +533,7 @@ export const getUserProfile = asyncHandler(async (req: Request, res: Response) =
   const hideConnectionsCount = user.hide_connections_count ?? false;
 
   // 若有 viewerId 且不是自己，計算共同 circle 數
-  const viewerIdNum = currentUser?.id ?? null;
+  const viewerIdNum = currentUser?.isTemp ? null : currentUser?.id ?? null;
   let commonCirclesCount: number | null = null;
   if (viewerIdNum !== null && viewerIdNum !== user.id) {
     commonCirclesCount = await getCommonCirclesCount(user.id, viewerIdNum);
@@ -525,33 +543,38 @@ export const getUserProfile = asyncHandler(async (req: Request, res: Response) =
   const publicEmail = canPublishEmail ? resolveContactEmail(user) : null;
   const publicEmailStatus = !canPublishEmail ? 'private' : publicEmail ? 'available' : 'empty';
 
-  res.set('Cache-Control', 'no-store').json({
-    success: true,
-    data: {
-      id: user.external_id ?? '',
-      name: user.nickname ?? null,
-      customId: user.custom_id ?? null,
-      photoURL: user.contacts?.photo_url ?? null,
-      headline: user.personal_slogan ?? null,
-      professionalTitle: user.professional_title ?? null,
-      educationStage: user.education_stage ?? null,
-      recentPracticeCount,
-      commonCirclesCount,
-      hideConnectionsCount,
-      publicEmailStatus,
-      publicEmail,
-      connectionsCount: hideConnectionsCount ? null : connectionsCount,
-      contactList: {
-        instagram: user.contacts?.ig ?? null,
-        threads: user.contacts?.threads ?? null,
-        x: user.contacts?.x ?? null,
-        linkedin: user.contacts?.linkedin ?? null,
-        github: user.contacts?.github ?? null,
-        website: user.contacts?.website ?? null
-      }
-    },
-    timestamp: new Date().toISOString()
-  });
+  const isOwner = !currentUser?.isTemp && currentUser?.id === user.id &&
+    !!user.external_id && currentUser._id === user.external_id;
+  const visible = user.is_active !== false && (user.is_open_profile === true || isOwner);
+  const activities = visible ? await getProfilePortfolio(user.id) : null;
+  const portfolio = profilePortfolioSchema.parse(activities?.partner ?
+    { ...activities, services: await readProfileServices(user.id) } :
+    { partner: false, services: [], recent: [], past: [] });
+
+  res.set('Cache-Control', 'no-store').json(createSuccessResponse({
+    portfolio,
+    id: user.external_id ?? '',
+    name: user.nickname ?? null,
+    customId: user.custom_id ?? null,
+    photoURL: user.contacts?.photo_url ?? null,
+    headline: user.personal_slogan ?? null,
+    professionalTitle: user.professional_title ?? null,
+    educationStage: user.education_stage ?? null,
+    recentPracticeCount,
+    commonCirclesCount,
+    hideConnectionsCount,
+    publicEmailStatus,
+    publicEmail,
+    connectionsCount: hideConnectionsCount ? null : connectionsCount,
+    contactList: {
+      instagram: user.contacts?.ig ?? null,
+      threads: user.contacts?.threads ?? null,
+      x: user.contacts?.x ?? null,
+      linkedin: user.contacts?.linkedin ?? null,
+      github: user.contacts?.github ?? null,
+      website: user.contacts?.website ?? null
+    }
+  }));
 });
 
 /**
@@ -616,6 +639,7 @@ export const userController = {
   getLoginHistory,
   getActivityStats,
   getSettingsSummary,
+  updateProfileServices,
   getUserProfile,
   getUserIsland
 };

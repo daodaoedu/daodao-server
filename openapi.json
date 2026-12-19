@@ -25180,6 +25180,163 @@
           "updatedDate"
         ],
         "description": "公開查詢的用戶資料"
+      },
+      "ReplaceProfileServices": {
+        "type": "object",
+        "properties": {
+          "profileId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "頁面所屬外部 ID，必須與登入者一致",
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "服務名稱",
+                  "example": "職涯諮詢"
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "服務簡介",
+                  "example": "一起規劃職涯下一步"
+                }
+              },
+              "required": [
+                "name",
+                "description"
+              ],
+              "additionalProperties": false
+            },
+            "description": "完整服務清單，空陣列代表移除全部",
+            "example": []
+          }
+        },
+        "required": [
+          "profileId",
+          "services"
+        ],
+        "additionalProperties": false
+      },
+      "ProfilePortfolio": {
+        "type": "object",
+        "properties": {
+          "partner": {
+            "type": "boolean",
+            "description": "可展示的燈塔夥伴身分",
+            "example": true
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "服務名稱",
+                  "example": "職涯諮詢"
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "服務簡介",
+                  "example": "一起規劃職涯下一步"
+                }
+              },
+              "required": [
+                "name",
+                "description"
+              ],
+              "additionalProperties": false
+            },
+            "description": "已儲存服務",
+            "example": []
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfilePortfolioEvent"
+            },
+            "description": "近期公開活動",
+            "example": []
+          },
+          "past": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfilePortfolioEvent"
+            },
+            "description": "過往公開活動",
+            "example": []
+          },
+          "pastCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "公開過往場次數",
+            "example": 2
+          },
+          "joined": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "公開過往場次去重已加入人數，資料不完整時省略",
+            "example": 0
+          }
+        },
+        "required": [
+          "partner",
+          "services",
+          "recent",
+          "past"
+        ]
+      },
+      "ProfilePortfolioEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "公開活動詳情 ID",
+            "example": 85
+          },
+          "title": {
+            "type": "string",
+            "description": "場次標題",
+            "example": "讀書會"
+          },
+          "start": {
+            "type": "string",
+            "description": "開始日期",
+            "example": "2026-12-10"
+          },
+          "end": {
+            "type": "string",
+            "description": "結束日期",
+            "example": "2026-12-12"
+          },
+          "description": {
+            "type": "string",
+            "description": "場次簡介",
+            "example": "共同讀書"
+          },
+          "format": {
+            "type": "string",
+            "description": "活動形式",
+            "example": "sync,physical"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "start",
+          "end"
+        ]
       }
     },
     "parameters": {}
@@ -46451,6 +46608,9 @@
                             "github",
                             "website"
                           ]
+                        },
+                        "portfolio": {
+                          "$ref": "#/components/schemas/ProfilePortfolio"
                         }
                       },
                       "required": [
@@ -46464,6 +46624,7 @@
                         "recentPracticeCount",
                         "commonCirclesCount",
                         "hideConnectionsCount",
+                        "portfolio",
                         "publicEmailStatus",
                         "publicEmail",
                         "connectionsCount",
@@ -113574,6 +113735,207 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/users/me/portfolio/services": {
+      "put": {
+        "tags": [
+          "Users"
+        ],
+        "summary": "燈塔夥伴替換自己的作品集服務",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceProfileServices"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已儲存服務",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ],
+                      "description": "Indicates successful API response"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "services": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "服務名稱",
+                                "example": "職涯諮詢"
+                              },
+                              "description": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "服務簡介",
+                                "example": "一起規劃職涯下一步"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "description"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "services"
+                      ],
+                      "description": "The main response data"
+                    },
+                    "timestamp": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "ISO 8601 timestamp of the response"
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "searchQuery": {
+                          "type": "string",
+                          "description": "Search query used for filtering results"
+                        },
+                        "searchTime": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "Time taken to execute the search query in milliseconds"
+                        },
+                        "filters": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "nullable": true
+                          },
+                          "description": "Applied filters for the request"
+                        },
+                        "categoryCounts": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "description": "Count of items per category"
+                        },
+                        "aggregateData": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "nullable": true
+                          },
+                          "description": "Aggregated statistical data"
+                        },
+                        "requestId": {
+                          "type": "string",
+                          "description": "Unique identifier for request tracking"
+                        },
+                        "cacheHit": {
+                          "type": "boolean",
+                          "description": "Whether the response was served from cache"
+                        },
+                        "processingTime": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "Total processing time in milliseconds"
+                        }
+                      },
+                      "additionalProperties": {
+                        "nullable": true
+                      },
+                      "description": "Optional metadata about the response",
+                      "examples": [
+                        {
+                          "searchQuery": "JavaScript教程",
+                          "searchTime": 45,
+                          "cacheHit": false,
+                          "processingTime": 123.5,
+                          "requestId": "req-123e4567-e89b-12d3-a456-426614174000"
+                        },
+                        {
+                          "categoryCounts": {
+                            "前端開發": 25,
+                            "後端開發": 18,
+                            "資料科學": 12
+                          },
+                          "filters": {
+                            "difficulty": "intermediate",
+                            "language": "zh-TW"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data",
+                    "timestamp"
+                  ],
+                  "description": "Standard success response format",
+                  "examples": [
+                    {
+                      "success": true,
+                      "data": {
+                        "id": 123,
+                        "_id": "550e8400-e29b-41d4-a716-446655440000",
+                        "name": "JavaScript 基礎教程",
+                        "description": "從零開始學習 JavaScript 程式設計",
+                        "status": "published"
+                      },
+                      "timestamp": "2024-01-15T10:30:00.000Z"
+                    },
+                    {
+                      "success": true,
+                      "data": {
+                        "userId": 456,
+                        "username": "john_doe",
+                        "email": "john@example.com",
+                        "role": "student"
+                      },
+                      "timestamp": "2024-01-15T10:30:00.000Z",
+                      "meta": {
+                        "cacheHit": true,
+                        "processingTime": 23.1
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequestError"
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError"
           }
         }
       }

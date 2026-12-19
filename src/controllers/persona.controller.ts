@@ -68,9 +68,14 @@ export const getProfileUser = asyncHandler(async (req: Request, res: Response) =
   const externalId = req.params.userId;
   const { exclude } = req.query as unknown as ProfileUserQuery;
   const locale = (req.query.locale as string) || 'zh-TW';
-  const requesterId = req.user?.id;
+  const requesterId = req.user?.isTemp ? undefined : req.user?.id;
   const user = await prisma.users.findFirst({ where: { external_id: externalId }, select: { id: true } });
   if (!user) throw new NotFoundError('找不到使用者');
   const result = await personaService.getProfileUser(user.id, requesterId, exclude, locale);
+  // The admin route shares the service but has its own permission check.
+  // Public viewers without an unlocked passport may see prompts only.
+  if (requesterId == null || result.data.viewerIsLocked !== false) {
+    result.data.questions = result.data.questions.map(question => ({ ...question, answer: null }));
+  }
   res.json(result);
 });

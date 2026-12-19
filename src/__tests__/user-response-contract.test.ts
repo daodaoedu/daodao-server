@@ -94,6 +94,9 @@ jest.mock('../services/user.service', () => ({
   getUserConnectionsCount: jest.fn().mockResolvedValue(0)
 }));
 const findProfile = jest.fn();
+jest.mock('../services/profile-portfolio.service', () => ({
+  getProfilePortfolio: jest.fn().mockResolvedValue({ partner: false, recent: [], past: [] })
+}));
 
 jest.mock('../services/database/prisma.service', () => ({
   prisma: { users: { findFirst: findProfile } }
