@@ -54,9 +54,10 @@ import { getUserIslandData } from '../services/user-island.service';
 import { resolveContactEmail } from '../utils/profile-email';
 import { permissionService } from '../services/auth/permission.service';
 
-function maskPrivateEmail(user: FormattedUserResponse): FormattedUserResponse {
+function maskPrivateContact(user: FormattedUserResponse): FormattedUserResponse {
   return {
     ...user,
+    ...(user.isOpenLocation === true ? {} : { location: null, locationNameZh: null, locationNameEn: null }),
     email: null,
     contactList: user.contactList ? { ...user.contactList, email: null } : null
   };
@@ -74,8 +75,7 @@ export const getAllUsers = asyncHandler(async (req: Request, res: Response) => {
   const isAdmin = req.user ? await permissionService.isAdmin(req.user.id) : false;
   if (!isAdmin) {
     result.data = result.data.map(user => ({
-      ...user,
-      email: null,
+      ...maskPrivateContact(user),
       birthDay: null,
       isSubscribeEmail: false,
       loginCount: 0,
@@ -147,7 +147,7 @@ export const getOneUser = asyncHandler(async (req: Request, res: Response) => {
   // 驗證響應格式
   const validatedResponse = publicUserSuccessResponseSchema.parse({
     ...user,
-    data: maskPrivateEmail(user.data)
+    data: maskPrivateContact(user.data)
   });
 
   res.json(validatedResponse);
@@ -240,7 +240,7 @@ export const updateUser = asyncHandler(async (req: Request, res: Response) => {
   // 驗證響應格式
   const validatedResponse = isSelf
     ? updateUserResponseSchema.parse(result)
-    : publicUserSuccessResponseSchema.parse({ ...result, data: maskPrivateEmail(result.data) });
+    : publicUserSuccessResponseSchema.parse({ ...result, data: maskPrivateContact(result.data) });
 
   res.json(validatedResponse);
 });
@@ -361,7 +361,7 @@ export const getUserByCustomId = asyncHandler(async (req: Request, res: Response
   // 驗證響應格式
   const validatedResponse = publicUserSuccessResponseSchema.parse({
     ...result,
-    data: maskPrivateEmail(result.data)
+    data: maskPrivateContact(result.data)
   });
 
   res.json(validatedResponse);
