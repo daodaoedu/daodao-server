@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { prisma } from '../database/prisma.service';
 import { getProfilePortfolio, hasProfilePartnerAccess } from '../profile-portfolio.service';
+import { findUserPractices } from '../practice.service';
 import { activityService } from '../activity.service';
 
 const now = new Date('2026-06-12T15:59:59Z');
@@ -56,6 +57,44 @@ describe('public profile portfolios on disposable PostgreSQL', () => {
     if (url.hostname !== '127.0.0.1' || url.pathname !== '/daodao_test') throw new Error('Disposable local PostgreSQL only');
   });
   afterAll(() => prisma.$disconnect());
+
+  it('identifies challenge practices without a template, respecting profile visibility', async () => {
+    const { owner, organization, program, cohort } = await fixture();
+    const challenge = await cohort(await program(await organization(), 'challenge'));
+    const common = { user_id: owner, status: 'active', practice_time_periods: [] };
+    await prisma.practices.createMany({ data: [
+      { ...common, title: 'personal', privacy_status: 'public' },
+      { ...common, title: 'challenge', cohort_id: challenge, privacy_status: 'public' },
+      { ...common, title: 'private', privacy_status: 'private' }
+    ] });
+
+    const visitor = await findUserPractices(owner, { status: 'all' }, false);
+    expect(visitor.data).toHaveLength(2);
+    expect(visitor.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: 'challenge', isChallenge: true, isCohortPractice: false }),
+      expect.objectContaining({ title: 'personal', isChallenge: false, isCohortPractice: false })
+    ]));
+    const mine = await findUserPractices(owner, { status: 'all' });
+    expect(mine.data.map(item => item.title)).toContain('private');
+  });
+
+  it('lists equal timestamps in descending ID order across page boundaries', async () => {
+    const { owner } = await fixture();
+    for (const title of ['first', 'second', 'third']) {
+      await prisma.practices.create({ data: {
+        user_id: owner, title, status: 'active', privacy_status: 'public',
+        created_at: before, updated_at: before, practice_time_periods: []
+      } });
+    }
+    for (const sortBy of ['createdAt', 'updatedAt'] as const) {
+      const titles: string[] = [];
+      for (const page of [1, 2]) {
+        const result = await findUserPractices(owner, { status: 'all', page, limit: 2, sortBy }, false);
+        titles.push(...result.data.map(item => item.title));
+      }
+      expect(titles).toEqual(['third', 'second', 'first']);
+    }
+  });
 
   it('tracks each live grant and hides withdrawn, non-lighthouse and non-public activities', async () => {
     const { user, owner, organization, grant, program, cohort } = await fixture();
