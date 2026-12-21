@@ -111,6 +111,7 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
         type: true,
         entity_type: true,
         entity_id: true,
+        payload: true,
         users_notification_events_actor_idTousers: { select: { nickname: true } },
       }
     });
@@ -246,9 +247,11 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
           recentEvents: allowedEvents.slice(0, 3).map(event => {
             const practice = event.entity_type === 'practice' ? practiceById.get(event.entity_id) : undefined;
             const path = practice?.external_id ? `/practices/${practice.external_id}` : '/notifications';
+            const payload = event.payload as Record<string, unknown> | null;
+            const chatNotificationKind = payload?.chatNotificationKind === 'mention' ? 'mention' : 'general';
             return {
               actorName: event.users_notification_events_actor_idTousers?.nickname || '一位島友',
-              label: getEventLabel(event.type, undefined, '有一則與你有關的新動態'),
+              label: getEventLabel(event.type, chatNotificationKind, '有一則與你有關的新動態'),
               title: practice?.title,
               url: new URL(path, frontend).href,
             };
