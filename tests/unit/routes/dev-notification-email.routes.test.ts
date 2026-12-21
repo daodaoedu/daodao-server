@@ -60,7 +60,7 @@ describe('dev notification email self-service', () => {
   });
 
   it('表單只查詢登入帳號並顯示本人收件信箱', async () => {
-    prismaMock.users.findUnique.mockResolvedValue({ nickname: 'Peggy test', custom_id: 'self-test', contacts: { email: 'self@example.invalid' } } as Awaited<ReturnType<typeof prismaMock.users.findUnique>>);
+    prismaMock.users.findUnique.mockResolvedValue({ nickname: 'Peggy test', custom_id: 'self-test', contacts: { email: 'self@example.invalid' } } as unknown as Awaited<ReturnType<typeof prismaMock.users.findUnique>>);
     const response = await request(createApp()).get(path);
     expect(response.status).toBe(200);
     expect(response.text).toContain('self@example.invalid');
