@@ -94,6 +94,54 @@ export interface ManualNotificationEmailResult {
   sent: boolean;
   eventCount: number;
   subject?: string;
+  deliveries?: Array<{ subject: string; sent: boolean; sample: boolean }>;
+}
+
+/** 將真實摘要按實際觸發分類；聊天室一般訊息與提及各自產生主旨。 */
+function splitManualDigest(data: NotificationDigestData, includeSamples: boolean): NotificationDigestData[] {
+  const key = (event: { type: string; chatNotificationKind?: 'mention' | 'general' }): string =>
+    event.type === NOTIFICATION_TYPES.CHAT_MESSAGE ? `${event.type}:${event.chatNotificationKind ?? 'general'}` : event.type;
+  const keys = new Set([...data.partnerEvents, ...data.interactionEvents, ...data.activityEvents, ...data.p2Events].map(key));
+  const grouped = [...keys].map(type => ({
+    ...data,
+    partnerEvents: data.partnerEvents.filter(event => key(event) === type),
+    interactionEvents: data.interactionEvents.filter(event => key(event) === type),
+    activityEvents: data.activityEvents.filter(event => key(event) === type),
+    p2Events: data.p2Events.filter(event => key(event) === type),
+  }));
+  if (!includeSamples) return grouped;
+
+  const empty = { ...data, partnerEvents: [], interactionEvents: [], activityEvents: [], p2Events: [], testSample: true };
+  const sample = (type: string): NotificationDigestP1Event => ({
+    type,
+    actorName: 'DEV 測試島友',
+    url: data.homeUrl,
+    entityTitle: 'DEV 測試主題實踐',
+  });
+
+  for (const type of PARTNER_EVENT_TYPES) {
+    if (!keys.has(type)) grouped.push({ ...empty, partnerEvents: [sample(type)] });
+  }
+  for (const type of INTERACTION_EVENT_TYPES) {
+    if (type === NOTIFICATION_TYPES.CHAT_MESSAGE) {
+      for (const kind of ['general', 'mention'] as const) {
+        if (!keys.has(`${type}:${kind}`)) grouped.push({ ...empty, interactionEvents: [{ ...sample(type), chatNotificationKind: kind, entityTitle: 'DEV 測試聊天室' }] });
+      }
+    } else if (!keys.has(type)) {
+      const event = sample(type);
+      if (type === NOTIFICATION_TYPES.CONNECT || type === NOTIFICATION_TYPES.CONNECT_ACCEPTED) delete event.entityTitle;
+      if (type === NOTIFICATION_TYPES.COMMENT || type === NOTIFICATION_TYPES.COMMENT_REPLY || type === NOTIFICATION_TYPES.MENTION) event.content = '這是一則測試留言。';
+      grouped.push({ ...empty, interactionEvents: [event] });
+    }
+  }
+  for (const type of FOLLOW_ACTIVITY_EVENT_TYPES) {
+    if (!keys.has(type)) grouped.push({ ...empty, activityEvents: [sample(type)] });
+  }
+  for (const type of FEEDBACK_EVENT_TYPES) {
+    if (!keys.has(type)) grouped.push({ ...empty, p2Events: [{ ...sample(type), count: 1, entityTitle: type === NOTIFICATION_TYPES.USER_FOLLOWED ? undefined : type === NOTIFICATION_TYPES.ROADMAP_SHIPPED ? 'DEV 測試路線圖項目' : 'DEV 測試主題實踐' }] });
+  }
+
+  return grouped;
 }
 
 async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): Promise<void | ManualNotificationEmailResult> {
@@ -103,13 +151,14 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
     const isManual = Boolean(job.name && job.name === MANUAL_NOTIFICATION_EMAIL_JOB);
     let manual: ManualNotificationEmailJobData | undefined;
     if (isManual) {
-      const { recipientId, lookbackHours } = job.data ?? {};
+      const { recipientId, lookbackHours, mode } = job.data ?? {};
       if (!isManualNotificationEmailEnabled() || !Number.isSafeInteger(recipientId) || recipientId <= 0 ||
-          !MANUAL_NOTIFICATION_LOOKBACK_HOURS.includes(lookbackHours)) {
+          !MANUAL_NOTIFICATION_LOOKBACK_HOURS.includes(lookbackHours) ||
+          (mode !== undefined && mode !== 'separate' && mode !== 'all-types')) {
         throw new Error('Invalid or disabled manual notification email job');
       }
-      manual = { recipientId, lookbackHours };
-    } else if (job.data?.recipientId !== undefined) {
+      manual = { recipientId, lookbackHours, mode };
+    } else if (job.data?.recipientId !== undefined || job.data?.lookbackHours !== undefined || job.data?.mode !== undefined) {
       throw new Error('Recipient scope is only valid for a manual notification email job');
     }
 
@@ -150,7 +199,7 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
       ? queriedEvents.filter(event => event.recipient_id === manualRecipientId).reverse()
       : queriedEvents;
 
-    if (events.length === 0) {
+    if (events.length === 0 && manual?.mode !== 'all-types') {
       loggerService.info('[email-worker] No events in window, skipping', { jobId: job.id });
       return manual ? { sent: false, eventCount: 0 } : undefined;
     }
@@ -161,6 +210,9 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
       const list = byRecipient.get(event.recipient_id) ?? [];
       list.push(event);
       byRecipient.set(event.recipient_id, list);
+    }
+    if (manual?.mode === 'all-types' && !byRecipient.has(manual.recipientId)) {
+      byRecipient.set(manual.recipientId, []);
     }
 
     loggerService.info('[email-worker] Processing recipients', {
@@ -239,7 +291,7 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
           NOTIFICATION_TYPES.CHAT_MESSAGE
         );
 
-        if (allowedEvents.length === 0) {
+        if (allowedEvents.length === 0 && manual?.mode !== 'all-types') {
           loggerService.debug('[email-worker] All event types disabled for user', { recipientId });
           continue;
         }
@@ -249,7 +301,7 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
         const interactionEvents = allowedEvents.filter((e) => INTERACTION_EVENT_TYPES.has(e.type));
         const activityEvents    = allowedEvents.filter((e) => FOLLOW_ACTIVITY_EVENT_TYPES.has(e.type));
         const feedbackEvents    = allowedEvents.filter((e) => FEEDBACK_EVENT_TYPES.has(e.type));
-        if (partnerEvents.length + interactionEvents.length + activityEvents.length + feedbackEvents.length === 0) {
+        if (partnerEvents.length + interactionEvents.length + activityEvents.length + feedbackEvents.length === 0 && manual?.mode !== 'all-types') {
           continue;
         }
 
@@ -341,8 +393,8 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
           homeUrl:        process.env.FRONTEND_URL ?? 'https://app.daodao.so',
         };
 
-        const subject = generateNotificationDigestSubject(digestData);
-        const html = generateNotificationDigestHtml(digestData);
+        const emailDigests = manual?.mode ? splitManualDigest(digestData, manual.mode === 'all-types') : [digestData];
+        const deliveries: NonNullable<ManualNotificationEmailResult['deliveries']> = [];
 
         // 防重複：BullMQ retry 保護，使用 job.timestamp 而非 batchStart，
         // 避免跨批次抑制（下一個 batch job 有不同的 timestamp，不受前一批影響）
@@ -353,59 +405,71 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
         });
         if (alreadySent) {
           loggerService.info('[email-worker] Digest already sent this batch, skipping', { recipientId });
-          if (manual) return { sent: true, eventCount: allowedEvents.length, subject };
+          if (manual?.mode) return { sent: false, eventCount: allowedEvents.length, deliveries };
+          if (manual) return { sent: true, eventCount: allowedEvents.length, subject: generateNotificationDigestSubject(digestData) };
           continue;
         }
 
-        // 建立 pending log
-        let logRecord: { id: number; tracking_token: string | null } | null = null;
-        try {
-          logRecord = await createEmailLog({
-            userId: recipientId,
-            emailType: EMAIL_TYPES.NOTIFICATION_DIGEST,
-            subject,
-            status: EMAIL_STATUS.PENDING,
-          });
-        } catch (logErr) {
-          loggerService.error('[email-worker] Failed to create email log', {
-            recipientId,
-            error: logErr instanceof Error ? logErr.message : String(logErr),
-          });
-        }
-
-        const result = await emailService.sendEmail({
-          to: recipientEmail,
-          subject,
-          html,
-          trackingToken: logRecord?.tracking_token ?? undefined,
-        });
-
-        try {
-          if (logRecord) {
-            await updateEmailLogStatus(logRecord.id, result.success ? EMAIL_STATUS.SENT : EMAIL_STATUS.FAILED);
+        for (const emailData of emailDigests) {
+          const subject = generateNotificationDigestSubject(emailData);
+          const html = generateNotificationDigestHtml(emailData);
+          // 建立 pending log
+          let logRecord: { id: number; tracking_token: string | null } | null = null;
+          try {
+            logRecord = await createEmailLog({
+              userId: recipientId,
+              emailType: EMAIL_TYPES.NOTIFICATION_DIGEST,
+              subject,
+              status: EMAIL_STATUS.PENDING,
+            });
+          } catch (logErr) {
+            loggerService.error('[email-worker] Failed to create email log', {
+              recipientId,
+              error: logErr instanceof Error ? logErr.message : String(logErr),
+            });
           }
-        } catch (logErr) {
-          loggerService.error('[email-worker] Failed to update email log status', {
-            recipientId,
-            error: logErr instanceof Error ? logErr.message : String(logErr),
-          });
-        }
 
-        if (result.success) {
-          loggerService.info('[email-worker] Digest email sent', {
-            recipientId,
+          const result = await emailService.sendEmail({
+            to: recipientEmail,
             subject,
-            p1Count: allowedEvents.filter(event => event.priority === 'P1').length,
-            p2Count: allowedEvents.filter(event => event.priority === 'P2').length,
+            html,
+            trackingToken: logRecord?.tracking_token ?? undefined,
+          }).catch(error => {
+            if (!manual?.mode) throw error;
+            return { success: false, error: error instanceof Error ? error.message : String(error) };
           });
-          if (manual) return { sent: true, eventCount: allowedEvents.length, subject };
-        } else {
-          loggerService.error('[email-worker] Failed to send digest email', {
-            recipientId,
-            error: result.error,
-          });
-          if (manual) throw new Error('Manual notification email delivery failed');
+
+          try {
+            if (logRecord) {
+              await updateEmailLogStatus(logRecord.id, result.success ? EMAIL_STATUS.SENT : EMAIL_STATUS.FAILED);
+            }
+          } catch (logErr) {
+            loggerService.error('[email-worker] Failed to update email log status', {
+              recipientId,
+              error: logErr instanceof Error ? logErr.message : String(logErr),
+            });
+          }
+
+          if (result.success) {
+            loggerService.info('[email-worker] Digest email sent', {
+              recipientId,
+              subject,
+              p1Count: allowedEvents.filter(event => event.priority === 'P1').length,
+              p2Count: allowedEvents.filter(event => event.priority === 'P2').length,
+            });
+          } else {
+            loggerService.error('[email-worker] Failed to send digest email', {
+              recipientId,
+              error: result.error,
+            });
+          }
+          if (manual?.mode) deliveries.push({ subject, sent: result.success, sample: emailData.testSample === true });
+          else if (manual) {
+            if (!result.success) throw new Error('Manual notification email delivery failed');
+            return { sent: true, eventCount: allowedEvents.length, subject };
+          }
         }
+        if (manual?.mode) return { sent: deliveries.some(delivery => delivery.sent), eventCount: allowedEvents.length, deliveries };
 
       } catch (err) {
         loggerService.error('[email-worker] Failed to process recipient', {

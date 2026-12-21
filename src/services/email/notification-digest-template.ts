@@ -53,6 +53,8 @@ export interface NotificationDigestData {
   unsubscribeUrl: string;
   settingsUrl: string;
   homeUrl: string;
+  /** Dev 手動驗收的合成資料標記，不影響正常通知。 */
+  testSample?: boolean;
 }
 
 // ─── 工具函式 ──────────────────────────────────────────────────────────────────
@@ -375,6 +377,7 @@ export function generateNotificationDigestHtml(data: NotificationDigestData): st
   }
 
   const content = `
+${data.testSample ? '<p style="margin: 0 0 16px; color: #925400; font-size: 14px; font-weight: 600;">DEV 測試資料 · 此封為通知文案驗收範例，並非真實發生的事件。</p>' : ''}
 <!-- 問候語 -->
 <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
   <tr>
@@ -421,7 +424,7 @@ ${sections.join('')}
 
   return `${generateEmailHead(headline)}
 ${generateEmailWrapper({
-    preheader: `${safeName}，${escapeHtml(headerBody)}`,
+    preheader: `${data.testSample ? 'DEV 測試資料 · ' : ''}${safeName}，${escapeHtml(headerBody)}`,
     content: `
     ${generateBanner()}
     <tr>

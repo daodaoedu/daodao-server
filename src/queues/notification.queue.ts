@@ -28,6 +28,7 @@ export type NotificationInAppJobData = Record<string, never>;
 export interface ManualNotificationEmailJobData {
   recipientId: number;
   lookbackHours: (typeof MANUAL_NOTIFICATION_LOOKBACK_HOURS)[number];
+  mode?: 'separate' | 'all-types';
 }
 
 export type NotificationEmailJobData = Record<string, never> | ManualNotificationEmailJobData;

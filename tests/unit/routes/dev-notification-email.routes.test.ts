@@ -67,6 +67,16 @@ describe('dev notification email self-service', () => {
     expect(prismaMock.users.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 42 } }));
   });
 
+  it.each(['separate', 'all-types'])('逐類寄送模式 %s 只能由本人送出', async mode => {
+    const app = createApp();
+    const response = await request(app).post(path).set('Origin', origin).type('form').send({ lookbackHours: '2160', mode });
+    expect(response.status).toBe(303);
+    expect(mockAdd).toHaveBeenCalledWith('notification-email-manual', { recipientId: 42, lookbackHours: 2160, mode }, expect.objectContaining({ attempts: 1 }));
+    const denied = await request(app).post(path).set('Origin', origin).type('form').send({ lookbackHours: '2160', mode, recipientId: '99' });
+    expect(denied.status).toBe(400);
+    expect(mockAdd).toHaveBeenCalledTimes(1);
+  });
+
   it('拒絕指定其他收件人或跨站寄送', async () => {
     const app = createApp();
     expect((await request(app).post(path).set('Origin', origin).type('form').send({ lookbackHours: '24', recipientId: '99' })).status).toBe(400);
