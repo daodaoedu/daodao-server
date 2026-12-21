@@ -56,7 +56,7 @@ export interface NotificationDigestData {
 
 // ─── 工具函式 ──────────────────────────────────────────────────────────────────
 
-function getEventLabel(type: string, chatNotificationKind?: 'mention' | 'general'): string {
+export function getEventLabel(type: string, chatNotificationKind?: 'mention' | 'general', fallback = type): string {
   if (type === NOTIFICATION_TYPES.CHAT_MESSAGE) {
     return chatNotificationKind === 'mention'
       ? '在群組聊天室提及了你'
@@ -86,7 +86,7 @@ function getEventLabel(type: string, chatNotificationKind?: 'mention' | 'general
     [NOTIFICATION_TYPES.PRACTICE_UPDATE_ACTIVITY]:  '更新了主題實踐',
     [NOTIFICATION_TYPES.PRACTICE_FINISHED]:         '完成了主題實踐',
   };
-  return labels[type] ?? type;
+  return labels[type] ?? fallback;
 }
 
 /** 夥伴動態卡片（橘色邊框，強調問責感） */
