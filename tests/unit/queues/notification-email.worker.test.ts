@@ -34,6 +34,9 @@ jest.mock('@/queues/connection', () => ({
 
 jest.mock('@/queues/notification.queue', () => ({
   NOTIFICATION_EMAIL_QUEUE_NAME: 'notification-email',
+  MANUAL_NOTIFICATION_EMAIL_JOB: 'notification-email-manual',
+  MANUAL_NOTIFICATION_LOOKBACK_HOURS: [24, 2160],
+  isManualNotificationEmailEnabled: jest.fn().mockReturnValue(true),
 }));
 
 const mockSendEmail = jest.fn().mockResolvedValue({ success: true });
@@ -245,6 +248,37 @@ describe('NotificationEmailWorker — processNotificationEmailJob', () => {
   // --------------------------------------------------------------------------
 
   describe('正常發送', () => {
+    it('手動寄送僅查詢和寄送指定 dev 收件者的實際通知', async () => {
+      const job = { ...makeJob(), name: 'notification-email-manual', data: { recipientId: 2, lookbackHours: 2160 } };
+      prismaMock.notification_events.findMany.mockResolvedValue([
+        makeEvent({ recipient_id: 2, type: 'PracticeCreated', payload: { actorName: 'Bob' } }),
+        makeEvent({ recipient_id: 3, type: 'Comment', payload: { actorName: 'Carol' } }),
+      ] as any);
+      prismaMock.notification_preferences.findMany.mockResolvedValue([]);
+      prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as any);
+
+      await expect(capturedProcessor!(job)).resolves.toMatchObject({ sent: true, eventCount: 1 });
+
+      expect(prismaMock.notification_events.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ recipient_id: 2 }),
+        take: 20,
+      }));
+      expect(prismaMock.users.findUnique).toHaveBeenCalledTimes(1);
+      expect(prismaMock.users.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 2 } }));
+      expect(mockSendEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it('非 dev 或無有效收件者的手動工作會拒絕且不查詢事件', async () => {
+      const queue = jest.requireMock('@/queues/notification.queue');
+      queue.isManualNotificationEmailEnabled.mockReturnValueOnce(false);
+      const validJob = { ...makeJob(), name: 'notification-email-manual', data: { recipientId: 2, lookbackHours: 24 } };
+      const invalidJob = { ...makeJob(), name: 'notification-email-manual', data: { lookbackHours: 24 } };
+      await expect(capturedProcessor!(validJob)).rejects.toThrow('Invalid or disabled');
+      await expect(capturedProcessor!(invalidJob)).rejects.toThrow('Invalid or disabled');
+      expect(prismaMock.notification_events.findMany).not.toHaveBeenCalled();
+      expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['Connect', 'P1', undefined, '你收到新的連結邀請', '想與你連結', '互動與群組訊息'],
       ['ConnectAccepted', 'P1', undefined, '你的連結邀請已被接受', '接受了你的連結邀請', '互動與群組訊息'],
