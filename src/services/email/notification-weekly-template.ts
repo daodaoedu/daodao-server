@@ -41,6 +41,7 @@ export interface WeeklyDigestPartnerActivity {
 }
 
 export interface WeeklyDigestData {
+  recentEvents?: { actorName: string; label: string; title?: string; url: string }[];
   recipientName: string;
   /** e.g. "3/10" */
   weekStart: string;
@@ -254,6 +255,14 @@ export function generateWeeklyDigestHtml(data: WeeklyDigestData): string {
     </td>
   </tr>
 </table>
+
+${data.recentEvents?.length ? `
+<h3 style="font-size: 17px; color: ${EMAIL_COLORS.textHeading};">本週與你有關的動態</h3>
+${data.recentEvents.map(event => `
+<p style="font-size: 15px; line-height: 1.6; color: ${EMAIL_COLORS.textPrimary};">
+  <strong>${escapeHtml(event.actorName)}</strong> ${escapeHtml(event.label)}${event.title ? ` 《${escapeHtml(event.title)}》` : ''}
+  <br><a href="${escapeHtml(sanitizeUrl(event.url))}" style="color: ${EMAIL_COLORS.brandCyan};">前往查看 &rarr;</a>
+</p>`).join('')}` : ''}
 
 ${statsSection}
 
