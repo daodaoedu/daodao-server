@@ -132,6 +132,34 @@ describe('NotificationWeeklyWorker', () => {
   // --------------------------------------------------------------------------
 
   describe('事件類型統計', () => {
+    it('零互動且無打卡時，週報列出符合偏好的新實踐並直連實踐頁', async () => {
+      const template = jest.requireActual<typeof import('@/services/email/notification-weekly-template')>(
+        '@/services/email/notification-weekly-template',
+      );
+      const { generateWeeklyDigestHtml } = jest.requireMock('@/services/email/notification-weekly-template');
+      generateWeeklyDigestHtml.mockImplementationOnce(template.generateWeeklyDigestHtml);
+      // These calls return selected relations rather than the default scalar Prisma models.
+      prismaMock.notification_events.findMany.mockResolvedValue([
+        { ...makeWeeklyEvent('Comment'), users_notification_events_actor_idTousers: { nickname: '停用留言者' } },
+        { ...makeWeeklyEvent('PracticeCreated'), entity_type: 'practice', entity_id: 42,
+          users_notification_events_actor_idTousers: { nickname: '小禾' } },
+      ] as unknown as Awaited<ReturnType<typeof prismaMock.notification_events.findMany>>);
+      prismaMock.notification_preferences.findMany.mockResolvedValue([
+        { notification_type: 'Comment', is_enabled: false },
+      ] as Awaited<ReturnType<typeof prismaMock.notification_preferences.findMany>>);
+      prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as unknown as Awaited<ReturnType<typeof prismaMock.users.findUnique>>);
+      prismaMock.practices.findMany.mockResolvedValueOnce([
+        { id: 42, external_id: 'example-id', title: '每週練習一次水彩' },
+      ] as Awaited<ReturnType<typeof prismaMock.practices.findMany>>).mockResolvedValueOnce([]);
+
+      await capturedProcessor!(makeJob());
+
+      const html = mockSendEmail.mock.calls[0][0].html;
+      expect(html).toContain('<strong>小禾</strong> 建立了新的主題實踐 《每週練習一次水彩》');
+      expect(html).toMatch(/href="https?:\/\/[^"]+\/practices\/example-id"[^>]*>前往查看/);
+      expect(html).not.toContain('停用留言者');
+    });
+
     it('Reaction 統計計入 stats.reactions', async () => {
       const { generateWeeklyDigestSubject } = require('@/services/email/notification-weekly-template');
       const { generateWeeklyDigestHtml } = require('@/services/email/notification-weekly-template');

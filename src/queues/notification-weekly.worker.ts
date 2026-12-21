@@ -34,6 +34,7 @@ import {
 } from '../services/email/email-log.service';
 import { EMAIL_TYPES, EMAIL_STATUS } from '../types/email';
 import { NOTIFICATION_TYPES } from '../constants/notification-type';
+import { getEventLabel } from '../services/email/notification-digest-template';
 
 // ─── 常數 ──────────────────────────────────────────────────────────────────────
 
@@ -104,10 +105,13 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
         // 帶領人訊息走 in-app／今日焦點、邀請信箱不同提醒只發站內，都不納入週報統計（避免只收到這類事件的人拿到全零週報）
         type: { notIn: [NOTIFICATION_TYPES.COHORT_MESSAGE, NOTIFICATION_TYPES.COHORT_INVITE_EMAIL_MISMATCH] }
       },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       select: {
         recipient_id: true,
         type: true,
-        priority: true
+        entity_type: true,
+        entity_id: true,
+        users_notification_events_actor_idTousers: { select: { nickname: true } },
       }
     });
 
@@ -117,12 +121,20 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
     }
 
     // 2. 按 recipient_id 分組，統計各類型 count
-    const byRecipient = new Map<number, Map<string, number>>();
+    const byRecipient = new Map<number, typeof events>();
+    const practiceIds = new Set<number>();
     for (const event of events) {
-      const typeStats = byRecipient.get(event.recipient_id) ?? new Map<string, number>();
-      typeStats.set(event.type, (typeStats.get(event.type) ?? 0) + 1);
-      byRecipient.set(event.recipient_id, typeStats);
+      const group = byRecipient.get(event.recipient_id) ?? [];
+      group.push(event);
+      byRecipient.set(event.recipient_id, group);
+      if (event.entity_type === 'practice') practiceIds.add(event.entity_id);
     }
+    const publicPractices = practiceIds.size ? await prisma.practices.findMany({
+      where: { id: { in: [...practiceIds] }, deleted_at: null, privacy_status: 'public', visibility: 'public', status: { not: 'draft' } },
+      select: { id: true, title: true, external_id: true },
+    }) : [];
+    const practiceById = new Map(publicPractices.map(practice => [practice.id, practice]));
+    const frontend = process.env.FRONTEND_URL ?? 'https://app.daodao.so';
 
     loggerService.info('[weekly-worker] Recipients to process', {
       jobId: job.id,
@@ -130,10 +142,10 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
     });
 
     // 3. 對每位 recipient 確認偏好並發送
-    for (const [recipientId, typeStats] of byRecipient) {
+    for (const [recipientId, recipientEvents] of byRecipient) {
       try {
         // 3a. 查詢 N01 週報偏好設定
-        const eventTypes = [...typeStats.keys()];
+        const eventTypes = [...new Set(recipientEvents.map(event => event.type))];
         const preferences = await prisma.notification_preferences.findMany({
           where: {
             user_id: recipientId,
@@ -149,11 +161,9 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
 
         // 3b. 過濾出允許接收 email 的類型統計
         const allowedStats: Record<string, number> = {};
-        for (const [type, count] of typeStats) {
-          const enabled = prefMap.get(type);
-          if (enabled !== false) {
-            allowedStats[type] = count;
-          }
+        const allowedEvents = recipientEvents.filter(event => prefMap.get(event.type) !== false);
+        for (const { type } of allowedEvents) {
+          allowedStats[type] = (allowedStats[type] ?? 0) + 1;
         }
 
         if (Object.keys(allowedStats).length === 0) {
@@ -233,6 +243,16 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
         }));
 
         const weeklyData: WeeklyDigestData = {
+          recentEvents: allowedEvents.slice(0, 3).map(event => {
+            const practice = event.entity_type === 'practice' ? practiceById.get(event.entity_id) : undefined;
+            const path = practice?.external_id ? `/practices/${practice.external_id}` : '/notifications';
+            return {
+              actorName: event.users_notification_events_actor_idTousers?.nickname || '一位島友',
+              label: getEventLabel(event.type, undefined, '有一則與你有關的新動態'),
+              title: practice?.title,
+              url: new URL(path, frontend).href,
+            };
+          }),
           recipientName,
           weekStart:       toUtc8Label(weekStart),
           weekEnd:         toUtc8Label(weekEnd),
