@@ -12,6 +12,10 @@ import { loggerService } from '../services/logging/logger.service';
 import { prisma } from '../services/database/prisma.service';
 import {
   NOTIFICATION_EMAIL_QUEUE_NAME,
+  MANUAL_NOTIFICATION_EMAIL_JOB,
+  MANUAL_NOTIFICATION_LOOKBACK_HOURS,
+  isManualNotificationEmailEnabled,
+  type ManualNotificationEmailJobData,
   type NotificationEmailJobData
 } from './notification.queue';
 import {
@@ -86,16 +90,35 @@ const FEEDBACK_EVENT_TYPES: Set<string> = new Set([
 
 // ─── 批次處理邏輯 ──────────────────────────────────────────────────────────────
 
-async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): Promise<void> {
+export interface ManualNotificationEmailResult {
+  sent: boolean;
+  eventCount: number;
+  subject?: string;
+}
+
+async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): Promise<void | ManualNotificationEmailResult> {
   loggerService.info('[email-worker] Batch started', { jobId: job.id });
 
   try {
+    const isManual = Boolean(job.name && job.name === MANUAL_NOTIFICATION_EMAIL_JOB);
+    let manual: ManualNotificationEmailJobData | undefined;
+    if (isManual) {
+      const { recipientId, lookbackHours } = job.data ?? {};
+      if (!isManualNotificationEmailEnabled() || !Number.isSafeInteger(recipientId) || recipientId <= 0 ||
+          !MANUAL_NOTIFICATION_LOOKBACK_HOURS.includes(lookbackHours)) {
+        throw new Error('Invalid or disabled manual notification email job');
+      }
+      manual = { recipientId, lookbackHours };
+    } else if (job.data?.recipientId !== undefined) {
+      throw new Error('Recipient scope is only valid for a manual notification email job');
+    }
+
     // 1. 計算本次批次的時間範圍
     //    - UTC 00:00（UTC+8 08:00）為早班，回看 12 小時補抓夜間 8 小時 gap
     //    - 其他班次維持 4 小時 window
     const now = new Date();
     const isMorningBatch = now.getUTCHours() === 0;
-    const windowMs = isMorningBatch ? MORNING_BATCH_WINDOW_MS : BATCH_WINDOW_MS;
+    const windowMs = manual ? manual.lookbackHours * 60 * 60 * 1000 : isMorningBatch ? MORNING_BATCH_WINDOW_MS : BATCH_WINDOW_MS;
     const batchEnd = now;
     const batchStart = new Date(now.getTime() - windowMs);
 
@@ -109,8 +132,9 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
 
     // 2. 查詢該時間範圍內的 P1+P2 事件
     //    wish.linked 由 wishpoolNotificationService 獨立發信，不走 digest；reaction 已納入 digest P2 共鳴回饋
-    const events = await prisma.notification_events.findMany({
+    const queriedEvents = await prisma.notification_events.findMany({
       where: {
+        ...(manual ? { recipient_id: manual.recipientId } : {}),
         priority: { in: ['P1', 'P2'] },
         type: { notIn: [NOTIFICATION_TYPES.WISH_LINKED, NOTIFICATION_TYPES.COHORT_INVITATION, NOTIFICATION_TYPES.COHORT_JOINED, NOTIFICATION_TYPES.COHORT_INVITE_EMAIL_MISMATCH, NOTIFICATION_TYPES.COHORT_MEMBER_REMOVED, NOTIFICATION_TYPES.COHORT_WEEKLY_DIGEST, NOTIFICATION_TYPES.COHORT_MESSAGE] },
         created_at: {
@@ -118,12 +142,17 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
           lt: batchEnd
         }
       },
-      orderBy: { created_at: 'asc' }
+      orderBy: { created_at: manual ? 'desc' : 'asc' },
+      ...(manual ? { take: 20 } : {})
     });
+    const manualRecipientId = manual?.recipientId;
+    const events = manualRecipientId !== undefined
+      ? queriedEvents.filter(event => event.recipient_id === manualRecipientId).reverse()
+      : queriedEvents;
 
     if (events.length === 0) {
       loggerService.info('[email-worker] No events in window, skipping', { jobId: job.id });
-      return;
+      return manual ? { sent: false, eventCount: 0 } : undefined;
     }
 
     // 3. 按 recipient_id 分組
@@ -324,6 +353,7 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
         });
         if (alreadySent) {
           loggerService.info('[email-worker] Digest already sent this batch, skipping', { recipientId });
+          if (manual) return { sent: true, eventCount: allowedEvents.length, subject };
           continue;
         }
 
@@ -368,11 +398,13 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
             p1Count: allowedEvents.filter(event => event.priority === 'P1').length,
             p2Count: allowedEvents.filter(event => event.priority === 'P2').length,
           });
+          if (manual) return { sent: true, eventCount: allowedEvents.length, subject };
         } else {
           loggerService.error('[email-worker] Failed to send digest email', {
             recipientId,
             error: result.error,
           });
+          if (manual) throw new Error('Manual notification email delivery failed');
         }
 
       } catch (err) {
@@ -381,6 +413,7 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
           error: err instanceof Error ? err.message : String(err)
         });
         // 繼續處理下一位，不讓整批失敗
+        if (manual) throw err;
       }
     }
 
@@ -388,6 +421,7 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
       jobId: job.id,
       recipientCount: byRecipient.size
     });
+    if (manual) return { sent: false, eventCount: 0 };
 
   } catch (error) {
     loggerService.error('[email-worker] Batch failed', {
