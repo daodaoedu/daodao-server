@@ -51,7 +51,7 @@ export interface WeeklyDigestData {
   practiceProgress: WeeklyDigestPractice[];
   /** 學習夥伴本週正在進行的實踐（最多 3 筆） */
   partnerActivities?: WeeklyDigestPartnerActivity[];
-  /** 本週熱門主題實踐（共鳴數＋留言數最高，最多 2 筆） */
+  /** 本週熱門主題實踐（共鳴數＋留言與回覆最高，最多 2 筆） */
   popularPractices?: WeeklyDigestPopularPractice[];
   unsubscribeUrl: string;
   settingsUrl: string;
@@ -135,7 +135,7 @@ export function generateWeeklyDigestSubject(data: WeeklyDigestData): string {
   const hasInteraction = stats.reactions + stats.comments + stats.newFollowers + stats.connectRequests > 0;
 
   if (!hasProgress && hasInteraction) {
-    return `【島島阿學】${name}，這週有人看見了你的學習`;
+    return `【島島阿學】${name}，這週你有新的社群互動`;
   }
   return `【島島阿學】${name}，島島陪你回顧這一週 🌿`;
 }
@@ -149,13 +149,13 @@ export function generateWeeklyDigestHtml(data: WeeklyDigestData): string {
   const { stats }       = data;
 
   // 統計區塊
-  const statsSection = `
+  const statsSection = stats.reactions + stats.comments + stats.newFollowers + stats.connectRequests > 0 ? `
 <!-- 本週影響力 -->
 <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
   <tr>
     <td style="padding-bottom: 8px;">
       <h3 style="margin: 0; font-size: 17px; font-weight: 600; color: ${EMAIL_COLORS.textHeading}; line-height: 150%;">
-        本週影響力 ✨
+        本週社群互動 ✨
       </h3>
     </td>
   </tr>
@@ -165,11 +165,11 @@ export function generateWeeklyDigestHtml(data: WeeklyDigestData): string {
   style="border: 1px solid ${EMAIL_COLORS.divider}; border-radius: 8px; background-color: ${EMAIL_COLORS.bgOuter}; margin-bottom: 24px;">
   <tr>
     ${generateStatBox('共鳴數', stats.reactions)}
-    ${generateStatBox('留言數', stats.comments)}
-    ${generateStatBox('新追蹤者', stats.newFollowers)}
+    ${generateStatBox('留言與回覆', stats.comments)}
+    ${generateStatBox('新增追蹤', stats.newFollowers)}
     ${generateStatBox('連結邀請', stats.connectRequests)}
   </tr>
-</table>`;
+</table>` : '';
 
   // 實踐進度區塊（若有）
   const practiceSection = data.practiceProgress.length > 0 ? `
