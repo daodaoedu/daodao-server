@@ -47,6 +47,12 @@ jest.mock('@/services/email/notification-digest-template', () => ({
   generateNotificationDigestHtml: jest.fn().mockReturnValue('<html>digest</html>'),
 }));
 
+jest.mock('@/services/chat-notification-access.service', () => ({
+  chatNotificationAccessService: {
+    dropInaccessibleChatNotifications: jest.fn((_recipientId: number, rows: unknown[]) => Promise.resolve(rows)),
+  },
+}));
+
 jest.mock('@/services/notification-unsubscribe.service', () => ({
   generateUnsubscribeUrl: jest.fn().mockReturnValue('https://daodao.cc/unsubscribe'),
   generateSettingsUrl: jest.fn().mockReturnValue('https://daodao.cc/settings/notifications'),
@@ -239,6 +245,111 @@ describe('NotificationEmailWorker — processNotificationEmailJob', () => {
   // --------------------------------------------------------------------------
 
   describe('正常發送', () => {
+    it.each([
+      ['Connect', 'P1', undefined, '你收到新的連結邀請', '想與你連結', '互動與群組訊息'],
+      ['ConnectAccepted', 'P1', undefined, '你的連結邀請已被接受', '接受了你的連結邀請', '互動與群組訊息'],
+      ['Comment', 'P1', undefined, '有人在你的內容留言', '在你的內容留言', '互動與群組訊息'],
+      ['CommentReply', 'P1', undefined, '有人回覆了你的留言', '回覆了你的留言', '互動與群組訊息'],
+      ['Mention', 'P1', undefined, '有人在內容中提及了你', '在內容中提及了你', '互動與群組訊息'],
+      ['ChatMessage', 'P1', 'general', '你的群組聊天室有新訊息', '在群組聊天室傳送了新訊息', '互動與群組訊息'],
+      ['ChatMessage', 'P1', 'mention', '有人在群組聊天室提及了你', '在群組聊天室提及了你', '互動與群組訊息'],
+      ['BuddyRequest', 'P1', undefined, '你收到學習夥伴邀請', '想成為你的學習夥伴', '互動與群組訊息'],
+      ['BuddyAccepted', 'P1', undefined, '你的學習夥伴邀請已被接受', '接受了你的夥伴邀請', '互動與群組訊息'],
+      ['BuddyRequestFollower', 'P1', undefined, '你關注的人發出了學習夥伴邀請', '發出了學習夥伴邀請', '你關注的學習動態'],
+      ['PartnerCheckinActivity', 'P1', undefined, '你的學習夥伴完成了打卡', '完成了一次打卡', '你的學習夥伴有動態'],
+      ['PartnerUpdateActivity', 'P2', undefined, '你的學習夥伴更新了主題實踐', '更新了主題實踐', '你的學習夥伴有動態'],
+      ['PracticeCreated', 'P1', undefined, '你關注的人建立了新的主題實踐', '建立了新的主題實踐', '你關注的學習動態'],
+      ['PracticeCheckinActivity', 'P2', undefined, '你關注的主題實踐有新打卡', '完成了一次實踐打卡', '你關注的學習動態'],
+      ['PracticeUpdateActivity', 'P2', undefined, '你關注的主題實踐有更新', '更新了主題實踐', '你關注的學習動態'],
+      ['PracticeFinished', 'P2', undefined, '你關注的主題實踐已完成', '完成了主題實踐', '你關注的學習動態'],
+      ['Reaction', 'P2', undefined, '有人對你的內容送出了共鳴', '對《閱讀》按了共鳴', '追蹤與共鳴'],
+      ['UserFollowed', 'P2', undefined, '有人開始追蹤你', '開始追蹤你', '追蹤與共鳴'],
+      ['PracticeFollowed', 'P2', undefined, '有人追蹤了你的主題實踐', '追蹤了你的主題實踐', '追蹤與共鳴'],
+      ['RoadmapShipped', 'P2', undefined, '你支持的路線圖項目已完成', '將你支持的項目標記為已完成', '產品路線圖進度'],
+    ])('%s（%s / %s）使用符合事件的主旨、內容及區塊', async (type, priority, chatNotificationKind, subject, label, section) => {
+      const template = jest.requireMock('@/services/email/notification-digest-template');
+      const actualTemplate = jest.requireActual<typeof import('@/services/email/notification-digest-template')>(
+        '@/services/email/notification-digest-template',
+      );
+      template.generateNotificationDigestSubject.mockImplementationOnce(actualTemplate.generateNotificationDigestSubject);
+      template.generateNotificationDigestHtml.mockImplementationOnce(actualTemplate.generateNotificationDigestHtml);
+      prismaMock.notification_events.findMany.mockResolvedValue([
+        makeEvent({ type, priority, payload: { actorName: 'Bob', practice_title: '閱讀', chatNotificationKind } }),
+      ] as any);
+      prismaMock.notification_preferences.findMany.mockResolvedValue([]);
+      prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as any);
+
+      await capturedProcessor!(makeJob());
+
+      expect(mockSendEmail).toHaveBeenCalledWith(expect.objectContaining({
+        subject: `【島島阿學】Alice，${subject}`,
+        html: expect.stringContaining(label),
+      }));
+      const html = mockSendEmail.mock.calls[0][0].html;
+      expect(html).toContain(subject);
+      expect(html).toContain(section);
+      expect(html).toContain('Bob');
+      for (const other of ['互動與群組訊息', '你關注的學習動態', '你的學習夥伴有動態', '追蹤與共鳴', '產品路線圖進度']) {
+        if (section !== other) expect(html).not.toContain(other);
+      }
+      expect(html).not.toContain('有人與你互動');
+      expect(html).not.toContain('你的學習旅程正在被人看見，去回應他們吧！');
+    });
+
+    it('混合摘要以通用主旨呈現，每個事件有符合內容的區塊', async () => {
+      const template = jest.requireMock('@/services/email/notification-digest-template');
+      const actualTemplate = jest.requireActual<typeof import('@/services/email/notification-digest-template')>(
+        '@/services/email/notification-digest-template',
+      );
+      template.generateNotificationDigestSubject.mockImplementationOnce(actualTemplate.generateNotificationDigestSubject);
+      template.generateNotificationDigestHtml.mockImplementationOnce(actualTemplate.generateNotificationDigestHtml);
+      prismaMock.notification_events.findMany.mockResolvedValue([
+        makeEvent({ type: 'ChatMessage', priority: 'P1', payload: { actorName: 'Bob', chatNotificationKind: 'general' } }),
+        makeEvent({ type: 'PracticeFinished', priority: 'P2', payload: { actorName: 'Carol' } }),
+        makeEvent({ type: 'UserFollowed', priority: 'P2', payload: { actorName: 'Dan' } }),
+        makeEvent({ type: 'RoadmapShipped', priority: 'P2', payload: { actorName: 'Eve' } }),
+      ] as any);
+      prismaMock.notification_preferences.findMany.mockResolvedValue([]);
+      prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as any);
+
+      await capturedProcessor!(makeJob());
+
+      expect(mockSendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject: '【島島阿學】Alice，你有 4 則新動態' }));
+      const html = mockSendEmail.mock.calls[0][0].html;
+      expect(html).toContain('在群組聊天室傳送了新訊息');
+      expect(html).toContain('完成了主題實踐');
+      expect(html).toContain('開始追蹤你');
+      expect(html).toContain('將你支持的項目標記為已完成');
+      expect(html).toContain('產品路線圖進度');
+      expect(html).not.toContain('有人與你互動');
+    });
+
+    it('不同共鳴目標即使標題相同，也分別顯示實踐、打卡、留言及人物誌回答', async () => {
+      const template = jest.requireMock('@/services/email/notification-digest-template');
+      const actualTemplate = jest.requireActual<typeof import('@/services/email/notification-digest-template')>(
+        '@/services/email/notification-digest-template',
+      );
+      template.generateNotificationDigestSubject.mockImplementationOnce(actualTemplate.generateNotificationDigestSubject);
+      template.generateNotificationDigestHtml.mockImplementationOnce(actualTemplate.generateNotificationDigestHtml);
+      prismaMock.notification_events.findMany.mockResolvedValue([
+        makeEvent({ type: 'Reaction', priority: 'P2', entity_type: 'practice', payload: { actorName: 'Bob', practice_title: '閱讀' } }),
+        makeEvent({ type: 'Reaction', priority: 'P2', entity_type: 'checkin', payload: { actorName: 'Bob', practice_title: '閱讀' } }),
+        makeEvent({ type: 'Reaction', priority: 'P2', entity_type: 'comment', payload: { actorName: 'Bob', practice_title: '閱讀' } }),
+        makeEvent({ type: 'Reaction', priority: 'P2', entity_type: 'persona_answer', payload: { actorName: 'Bob' } }),
+      ] as any);
+      prismaMock.notification_preferences.findMany.mockResolvedValue([]);
+      prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as any);
+
+      await capturedProcessor!(makeJob());
+
+      expect(mockSendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject: '【島島阿學】Alice，有人對你的內容送出了共鳴' }));
+      const html = mockSendEmail.mock.calls[0][0].html;
+      expect(html).toContain('對《閱讀》按了共鳴');
+      expect(html).toContain('對你在《閱讀》的打卡按了共鳴');
+      expect(html).toContain('對你在《閱讀》的留言按了共鳴');
+      expect(html).toContain('對你的人物誌回答按了共鳴');
+    });
+
     it('以正確的 to/subject/html 呼叫 sendEmail', async () => {
       prismaMock.notification_events.findMany.mockResolvedValue([
         makeEvent({ recipient_id: 2 }),

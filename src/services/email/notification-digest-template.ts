@@ -1,11 +1,11 @@
 /**
  * 通知摘要 Email 模板
  *
- * 三個 section 依社交學習價值排序：
+ * 各 section 依通知事件的內容排序：
  * 1. partnerEvents   - 學習夥伴動態（問責感最強）
  * 2. interactionEvents - 有人與你互動（被看見的動力）
  * 3. activityEvents  - 你關注的人有新動態（探索、同儕效應）
- * 4. p2Events        - 共鳴回饋（reactions）
+ * 4. p2Events        - 追蹤、共鳴及路線圖回饋
  */
 
 import {
@@ -35,6 +35,7 @@ export interface NotificationDigestP2Event {
   type: string;
   actorName: string;
   count: number;
+  entityType?: string;
   entityTitle?: string;
   url?: string;
 }
@@ -43,11 +44,11 @@ export interface NotificationDigestData {
   recipientName: string;
   /** 學習夥伴動態（PartnerCheckinActivity 等） */
   partnerEvents: NotificationDigestP1Event[];
-  /** 有人直接與你互動（Connect、comment、follow 等） */
+  /** 互動與群組訊息（Connect、comment、chat 等） */
   interactionEvents: NotificationDigestP1Event[];
   /** 你追蹤的人有新動態（PracticeCheckinActivity 等） */
   activityEvents: NotificationDigestP1Event[];
-  /** 共鳴回饋（reactions） */
+  /** 追蹤、共鳴及路線圖回饋 */
   p2Events: NotificationDigestP2Event[];
   unsubscribeUrl: string;
   settingsUrl: string;
@@ -73,20 +74,69 @@ export function getEventLabel(type: string, chatNotificationKind?: 'mention' | '
     [NOTIFICATION_TYPES.MENTION]:                   '在內容中提及了你',
     [NOTIFICATION_TYPES.REACTION]:                  '對你的內容按了共鳴',
     [NOTIFICATION_TYPES.BUDDY_REQUEST]:             '想成為你的學習夥伴',
-    [NOTIFICATION_TYPES.BUDDY_REQUEST_FOLLOWER]:    '想成為學習夥伴',
+    [NOTIFICATION_TYPES.BUDDY_REQUEST_FOLLOWER]:    '發出了學習夥伴邀請',
     [NOTIFICATION_TYPES.BUDDY_ACCEPTED]:            '接受了你的夥伴邀請',
     [NOTIFICATION_TYPES.WISH_LINKED]:               '採納了你的許願，已納入路線圖',
-    [NOTIFICATION_TYPES.ROADMAP_SHIPPED]:           '完成了你支持的項目',
+    [NOTIFICATION_TYPES.ROADMAP_SHIPPED]:           '將你支持的項目標記為已完成',
     // 學習夥伴動態
     [NOTIFICATION_TYPES.PARTNER_CHECKIN_ACTIVITY]:  '完成了一次打卡',
     [NOTIFICATION_TYPES.PARTNER_UPDATE_ACTIVITY]:   '更新了主題實踐',
     // 一般追蹤動態
     [NOTIFICATION_TYPES.PRACTICE_CREATED]:          '建立了新的主題實踐',
-    [NOTIFICATION_TYPES.PRACTICE_CHECKIN_ACTIVITY]: '更新了實踐打卡',
+    [NOTIFICATION_TYPES.PRACTICE_CHECKIN_ACTIVITY]: '完成了一次實踐打卡',
     [NOTIFICATION_TYPES.PRACTICE_UPDATE_ACTIVITY]:  '更新了主題實踐',
     [NOTIFICATION_TYPES.PRACTICE_FINISHED]:         '完成了主題實踐',
   };
   return labels[type] ?? fallback;
+}
+
+/** 單一觸發類型的主旨及開場文案。 */
+interface DigestCopy {
+  headline: string;
+  intro: string;
+}
+
+const EVENT_COPY: Record<string, DigestCopy> = {
+  [NOTIFICATION_TYPES.CONNECT]: { headline: '你收到新的連結邀請', intro: '有人想與你建立連結，去看看這份邀請吧！' },
+  [NOTIFICATION_TYPES.CONNECT_ACCEPTED]: { headline: '你的連結邀請已被接受', intro: '有人接受了你的連結邀請，開啟新的交流吧！' },
+  [NOTIFICATION_TYPES.COMMENT]: { headline: '有人在你的內容留言', intro: '你的分享收到了新留言，去看看對方想說什麼吧！' },
+  [NOTIFICATION_TYPES.COMMENT_REPLY]: { headline: '有人回覆了你的留言', intro: '你有新的留言回覆，快去看看吧！' },
+  [NOTIFICATION_TYPES.MENTION]: { headline: '有人在內容中提及了你', intro: '有人在社群內容中提及你，去看看相關內容吧！' },
+  [NOTIFICATION_TYPES.CHAT_MESSAGE]: { headline: '你的群組聊天室有新訊息', intro: '群組聊天室有新訊息，前往查看最新對話吧！' },
+  [NOTIFICATION_TYPES.BUDDY_REQUEST]: { headline: '你收到學習夥伴邀請', intro: '有人想成為你的學習夥伴，去看看這份邀請吧！' },
+  [NOTIFICATION_TYPES.BUDDY_ACCEPTED]: { headline: '你的學習夥伴邀請已被接受', intro: '對方接受了你的邀請，一起探索與實踐吧！' },
+  [NOTIFICATION_TYPES.BUDDY_REQUEST_FOLLOWER]: { headline: '你關注的人發出了學習夥伴邀請', intro: '你關注的人正在尋找學習夥伴，去看看他們的實踐吧！' },
+  [NOTIFICATION_TYPES.PARTNER_CHECKIN_ACTIVITY]: { headline: '你的學習夥伴完成了打卡', intro: '你的學習夥伴又完成了一次打卡，去為他們加油吧！' },
+  [NOTIFICATION_TYPES.PARTNER_UPDATE_ACTIVITY]: { headline: '你的學習夥伴更新了主題實踐', intro: '你的學習夥伴有了新的實踐內容，去看看他們的探索吧！' },
+  [NOTIFICATION_TYPES.PRACTICE_CREATED]: { headline: '你關注的人建立了新的主題實踐', intro: '你關注或連結的人開始了新的實踐，去看看他們的探索吧！' },
+  [NOTIFICATION_TYPES.PRACTICE_CHECKIN_ACTIVITY]: { headline: '你關注的主題實踐有新打卡', intro: '你關注的實踐有了新的打卡，去看看最新的學習紀錄吧！' },
+  [NOTIFICATION_TYPES.PRACTICE_UPDATE_ACTIVITY]: { headline: '你關注的主題實踐有更新', intro: '你關注的實踐更新了內容，去看看有哪些新的想法吧！' },
+  [NOTIFICATION_TYPES.PRACTICE_FINISHED]: { headline: '你關注的主題實踐已完成', intro: '你關注的實踐完成了一段學習旅程，去看看成果吧！' },
+  [NOTIFICATION_TYPES.REACTION]: { headline: '有人對你的內容送出了共鳴', intro: '你的分享收到了共鳴，去看看這份回饋吧！' },
+  [NOTIFICATION_TYPES.USER_FOLLOWED]: { headline: '有人開始追蹤你', intro: '有人想關注你的學習動態，去看看你的新追蹤者吧！' },
+  [NOTIFICATION_TYPES.PRACTICE_FOLLOWED]: { headline: '有人追蹤了你的主題實踐', intro: '有人開始關注你的主題實踐，期待看見你的學習進展。' },
+  [NOTIFICATION_TYPES.ROADMAP_SHIPPED]: { headline: '你支持的路線圖項目已完成', intro: '你曾支持的產品路線圖項目已完成，去看看最新成果吧！' },
+};
+
+/** 依事件類型及聊天室提及狀態取得文案。 */
+function getEventCopy(event: NotificationDigestP1Event | NotificationDigestP2Event): DigestCopy | undefined {
+  if (event.type === NOTIFICATION_TYPES.CHAT_MESSAGE && 'chatNotificationKind' in event && event.chatNotificationKind === 'mention') {
+    return { headline: '有人在群組聊天室提及了你', intro: '群組聊天室有訊息提及你，前往查看相關對話吧！' };
+  }
+  return EVENT_COPY[event.type];
+}
+
+/** 只有同一觸發類型的摘要才使用該事件的專屬文案。 */
+function getDigestCopy(data: NotificationDigestData): DigestCopy {
+  const events = [...data.partnerEvents, ...data.interactionEvents, ...data.activityEvents, ...data.p2Events];
+  const first = events.length > 0 ? getEventCopy(events[0]) : undefined;
+  if (first && events.every(event => getEventCopy(event)?.headline === first.headline)) {
+    return first;
+  }
+  return {
+    headline: `你有 ${events.length} 則新動態`,
+    intro: '你的島嶼有新動態，快去看看吧！',
+  };
 }
 
 /** 夥伴動態卡片（橘色邊框，強調問責感） */
@@ -184,8 +234,12 @@ function generateP2Summary(events: NotificationDigestP2Event[]): string {
     const countPart = e.count > 1 ? `等 <strong>${e.count}</strong> 人` : '';
 
     let description: string;
-    if (e.type === NOTIFICATION_TYPES.REACTION && safeTitle) {
-      description = `對《${safeTitle}》按了共鳴`;
+    if (e.type === NOTIFICATION_TYPES.REACTION) {
+      const targets: Record<string, string> = { checkin: '打卡', comment: '留言', persona_answer: '人物誌回答' };
+      const target = targets[e.entityType ?? ''];
+      description = target
+        ? `對你${safeTitle ? `在《${safeTitle}》的` : '的'}${target}按了共鳴`
+        : safeTitle ? `對《${safeTitle}》按了共鳴` : getEventLabel(e.type);
     } else {
       const label     = getEventLabel(e.type);
       const titlePart = safeTitle ? ` 《${safeTitle}》` : '';
@@ -254,19 +308,7 @@ function buildDivider(): string {
 // ─── 主要輸出函式 ───────────────────────────────────────────────────────────────
 
 export function generateNotificationDigestSubject(data: NotificationDigestData): string {
-  const { recipientName: name, partnerEvents, interactionEvents, activityEvents, p2Events } = data;
-  const total = partnerEvents.length + interactionEvents.length + activityEvents.length + p2Events.length;
-
-  if (partnerEvents.length > 0 && interactionEvents.length === 0 && p2Events.length === 0) {
-    return `【島島阿學】${name}，你的學習夥伴有新動態！`;
-  }
-  if (interactionEvents.length > 0 && partnerEvents.length === 0 && p2Events.length === 0) {
-    return `【島島阿學】${name}，有人與你互動了`;
-  }
-  if (p2Events.length > 0 && partnerEvents.length === 0 && interactionEvents.length === 0) {
-    return `【島島阿學】${name}，有人對你的內容送出了共鳴`;
-  }
-  return `【島島阿學】${name}，你有 ${total} 則新動態`;
+  return `【島島阿學】${data.recipientName}，${getDigestCopy(data).headline}`;
 }
 
 export function generateNotificationDigestHtml(data: NotificationDigestData): string {
@@ -277,19 +319,9 @@ export function generateNotificationDigestHtml(data: NotificationDigestData): st
   const hasPartner     = data.partnerEvents.length > 0;
   const hasInteraction = data.interactionEvents.length > 0;
   const hasActivity    = data.activityEvents.length > 0;
-  const hasP2          = data.p2Events.length > 0;
-
-  // 動態 header 文案
-  let headerBody: string;
-  if (hasPartner && !hasInteraction) {
-    headerBody = '你的學習夥伴正在前進，去看看他們在做什麼，或許能給彼此一些動力！';
-  } else if (hasInteraction && !hasPartner) {
-    headerBody = '有人注意到你的學習旅程，快去看看吧！';
-  } else if (hasPartner && hasInteraction) {
-    headerBody = '你的島嶼熱鬧起來了！有夥伴與你互動，也有學習夥伴在前進。';
-  } else {
-    headerBody = '你的島嶼有新動態，快去看看吧！';
-  }
+  const roadmapEvents  = data.p2Events.filter(event => event.type === NOTIFICATION_TYPES.ROADMAP_SHIPPED);
+  const feedbackEvents = data.p2Events.filter(event => event.type !== NOTIFICATION_TYPES.ROADMAP_SHIPPED);
+  const { headline, intro: headerBody } = getDigestCopy(data);
 
   const sections: string[] = [];
 
@@ -305,9 +337,9 @@ export function generateNotificationDigestHtml(data: NotificationDigestData): st
   if (hasInteraction) {
     if (sections.length > 0) sections.push(buildDivider());
     sections.push(buildSection(
-      '💬 有人與你互動',
+      '💬 互動與群組訊息',
       EMAIL_COLORS.brandCyan,
-      '你的學習旅程正在被人看見，去回應他們吧！',
+      '前往查看通知詳情。',
       data.interactionEvents.map(generateInteractionEventCard).join('')
     ));
   }
@@ -315,20 +347,30 @@ export function generateNotificationDigestHtml(data: NotificationDigestData): st
   if (hasActivity) {
     if (sections.length > 0) sections.push(buildDivider());
     sections.push(buildSection(
-      '🌱 你關注的人有新動態',
+      '🌱 你關注的學習動態',
       EMAIL_COLORS.textSecondary,
       '看看他們在做什麼，也許能給你一些靈感。',
       generateActivityList(data.activityEvents)
     ));
   }
 
-  if (hasP2) {
+  if (feedbackEvents.length > 0) {
     if (sections.length > 0) sections.push(buildDivider());
     sections.push(buildSection(
-      '✨ 共鳴回饋',
+      '✨ 追蹤與共鳴',
       EMAIL_COLORS.brandOrange,
-      '有人追蹤你、或對你的內容按了共鳴，他們正在關注你的學習旅程。',
-      generateP2Summary(data.p2Events)
+      '看看大家送給你的關注與回饋。',
+      generateP2Summary(feedbackEvents)
+    ));
+  }
+
+  if (roadmapEvents.length > 0) {
+    if (sections.length > 0) sections.push(buildDivider());
+    sections.push(buildSection(
+      '🎉 產品路線圖進度',
+      EMAIL_COLORS.brandCyan,
+      '查看你曾支持的項目與最新成果。',
+      generateP2Summary(roadmapEvents)
     ));
   }
 
@@ -338,7 +380,7 @@ export function generateNotificationDigestHtml(data: NotificationDigestData): st
   <tr>
     <td style="padding-bottom: 12px;">
       <h2 style="margin: 0; font-size: 22px; font-weight: 700; color: ${EMAIL_COLORS.textHeading}; line-height: 150%; mso-line-height-rule: exactly;">
-        ${safeName}，你的島嶼有新動態！
+        ${safeName}，${escapeHtml(headline)}
       </h2>
     </td>
   </tr>
@@ -377,9 +419,9 @@ ${sections.join('')}
 </table>
 `;
 
-  return `${generateEmailHead('你有新的島嶼動態')}
+  return `${generateEmailHead(headline)}
 ${generateEmailWrapper({
-    preheader: `${data.recipientName}，${headerBody}`,
+    preheader: `${safeName}，${escapeHtml(headerBody)}`,
     content: `
     ${generateBanner()}
     <tr>
