@@ -160,6 +160,33 @@ describe('NotificationWeeklyWorker', () => {
       expect(html).not.toContain('停用留言者');
     });
 
+    it.each([
+      ['Connect', '【島島阿學】Alice，這週你有新的社群互動', true],
+      ['PracticeFollowed', '【島島阿學】Alice，這週你有新的社群互動', true],
+      ['PracticeCreated', '【島島阿學】Alice，島島陪你回顧這一週 🌿', false],
+    ])('%s 的週報主旨與互動區塊符合統計', async (type, subject, hasStats) => {
+      const template = jest.requireMock('@/services/email/notification-weekly-template');
+      const actualTemplate = jest.requireActual<typeof import('@/services/email/notification-weekly-template')>(
+        '@/services/email/notification-weekly-template',
+      );
+      template.generateWeeklyDigestSubject.mockImplementationOnce(actualTemplate.generateWeeklyDigestSubject);
+      template.generateWeeklyDigestHtml.mockImplementationOnce(actualTemplate.generateWeeklyDigestHtml);
+      prismaMock.notification_events.findMany.mockResolvedValue([makeWeeklyEvent(type)] as any);
+      prismaMock.notification_preferences.findMany.mockResolvedValue([]);
+      prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as any);
+      prismaMock.practices.findMany.mockResolvedValue([]);
+
+      await capturedProcessor!(makeJob());
+
+      expect(mockSendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject }));
+      const html = mockSendEmail.mock.calls[0][0].html;
+      if (hasStats) {
+        expect(html).toContain('本週社群互動');
+        expect(html).toContain('新增追蹤');
+      } else {
+        expect(html).not.toContain('本週社群互動');
+      }
+    });
     it('Reaction 統計計入 stats.reactions', async () => {
       const { generateWeeklyDigestSubject } = require('@/services/email/notification-weekly-template');
       const { generateWeeklyDigestHtml } = require('@/services/email/notification-weekly-template');

@@ -64,18 +64,24 @@ const INTERACTION_EVENT_TYPES: Set<string> = new Set([
   NOTIFICATION_TYPES.MENTION,
   NOTIFICATION_TYPES.CHAT_MESSAGE,
   NOTIFICATION_TYPES.BUDDY_REQUEST,
-  NOTIFICATION_TYPES.BUDDY_REQUEST_FOLLOWER,
   NOTIFICATION_TYPES.BUDDY_ACCEPTED,
-  NOTIFICATION_TYPES.WISH_LINKED,
-  NOTIFICATION_TYPES.ROADMAP_SHIPPED,
-  NOTIFICATION_TYPES.PRACTICE_CREATED,
 ]);
 
 /** 關注的人的動態（allow-list，防止新型別誤落入此桶） */
 const FOLLOW_ACTIVITY_EVENT_TYPES: Set<string> = new Set([
+  NOTIFICATION_TYPES.BUDDY_REQUEST_FOLLOWER,
+  NOTIFICATION_TYPES.PRACTICE_CREATED,
   NOTIFICATION_TYPES.PRACTICE_CHECKIN_ACTIVITY,
   NOTIFICATION_TYPES.PRACTICE_UPDATE_ACTIVITY,
   NOTIFICATION_TYPES.PRACTICE_FINISHED,
+]);
+
+/** 追蹤、共鳴及產品路線圖回饋 */
+const FEEDBACK_EVENT_TYPES: Set<string> = new Set([
+  NOTIFICATION_TYPES.REACTION,
+  NOTIFICATION_TYPES.USER_FOLLOWED,
+  NOTIFICATION_TYPES.PRACTICE_FOLLOWED,
+  NOTIFICATION_TYPES.ROADMAP_SHIPPED,
 ]);
 
 // ─── 批次處理邏輯 ──────────────────────────────────────────────────────────────
@@ -210,12 +216,13 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
         }
 
         // 5c. 依社交學習價值分類事件
-        const p1Events = allowedEvents.filter((e) => e.priority === 'P1');
-        const p2Events = allowedEvents.filter((e) => e.priority === 'P2');
-
-        const partnerEvents     = p1Events.filter((e) => PARTNER_EVENT_TYPES.has(e.type));
-        const interactionEvents = p1Events.filter((e) => INTERACTION_EVENT_TYPES.has(e.type));
-        const activityEvents    = p1Events.filter((e) => FOLLOW_ACTIVITY_EVENT_TYPES.has(e.type));
+        const partnerEvents     = allowedEvents.filter((e) => PARTNER_EVENT_TYPES.has(e.type));
+        const interactionEvents = allowedEvents.filter((e) => INTERACTION_EVENT_TYPES.has(e.type));
+        const activityEvents    = allowedEvents.filter((e) => FOLLOW_ACTIVITY_EVENT_TYPES.has(e.type));
+        const feedbackEvents    = allowedEvents.filter((e) => FEEDBACK_EVENT_TYPES.has(e.type));
+        if (partnerEvents.length + interactionEvents.length + activityEvents.length + feedbackEvents.length === 0) {
+          continue;
+        }
 
         // 5d. 查詢 recipient 的暱稱與 email（email 位於關聯的 contacts 表）
         const recipient = await prisma.users.findUnique({
@@ -234,7 +241,7 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
         }
 
         // 5e. 組裝 NotificationDigestData 並產生 HTML
-        const mapP1Event = (e: typeof p1Events[number]): NotificationDigestP1Event => {
+        const mapDigestEvent = (e: typeof allowedEvents[number]): NotificationDigestP1Event => {
           const payload = e.payload as Record<string, unknown> | null;
           if (e.type === NOTIFICATION_TYPES.CHAT_MESSAGE) {
             return {
@@ -256,38 +263,40 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
         };
 
         // 聚合 reaction 事件：同一 entity 的多筆 reaction 合為一筆，顯示首位 actor 名稱與總數
-        const reactionEvents = p2Events.filter((e) => e.type === NOTIFICATION_TYPES.REACTION);
-        const otherP2Events  = p2Events.filter((e) => e.type !== NOTIFICATION_TYPES.REACTION);
+        const reactionEvents = feedbackEvents.filter((e) => e.type === NOTIFICATION_TYPES.REACTION);
+        const otherFeedbackEvents = feedbackEvents.filter((e) => e.type !== NOTIFICATION_TYPES.REACTION);
 
-        type ReactionGroup = { actorNames: string[]; entityTitle: string; url: string };
+        type ReactionGroup = { actors: Map<number, string>; entityType: string; entityTitle: string; url: string };
         const reactionByEntity = new Map<string, ReactionGroup>();
         for (const e of reactionEvents) {
           const payload     = e.payload as Record<string, unknown> | null;
           const entityTitle = payload?.entityTitle ? String(payload.entityTitle) : payload?.practice_title ? String(payload.practice_title) : '';
-          const key         = entityTitle || String(e.actor_id);
+          const key         = `${e.entity_type}:${e.entity_id}`;
           const group       = reactionByEntity.get(key) ?? {
-            actorNames: [],
+            actors: new Map<number, string>(),
+            entityType: e.entity_type,
             entityTitle,
             url: String(payload?.url ?? process.env.FRONTEND_URL ?? 'https://app.daodao.so'),
           };
-          group.actorNames.push(resolveActorName(payload, e.actor_id));
+          group.actors.set(e.actor_id, resolveActorName(payload, e.actor_id));
           reactionByEntity.set(key, group);
         }
 
         const digestData: NotificationDigestData = {
           recipientName,
-          partnerEvents:     partnerEvents.map(mapP1Event),
-          interactionEvents: interactionEvents.map(mapP1Event),
-          activityEvents:    activityEvents.map(mapP1Event),
+          partnerEvents:     partnerEvents.map(mapDigestEvent),
+          interactionEvents: interactionEvents.map(mapDigestEvent),
+          activityEvents:    activityEvents.map(mapDigestEvent),
           p2Events: [
             ...[...reactionByEntity.values()].map((g) => ({
               type:        NOTIFICATION_TYPES.REACTION,
-              actorName:   g.actorNames[0],
-              count:       g.actorNames.length,
+              actorName:   [...g.actors.values()][0],
+              count:       g.actors.size,
+              entityType:  g.entityType,
               entityTitle: g.entityTitle || undefined,
               url:         g.url,
             })),
-            ...otherP2Events.map((e) => {
+            ...otherFeedbackEvents.map((e) => {
               const payload = e.payload as Record<string, unknown> | null;
               return {
                 type:        e.type,
@@ -356,8 +365,8 @@ async function processNotificationEmailJob(job: Job<NotificationEmailJobData>): 
           loggerService.info('[email-worker] Digest email sent', {
             recipientId,
             subject,
-            p1Count: p1Events.length,
-            p2Count: p2Events.length,
+            p1Count: allowedEvents.filter(event => event.priority === 'P1').length,
+            p2Count: allowedEvents.filter(event => event.priority === 'P2').length,
           });
         } else {
           loggerService.error('[email-worker] Failed to send digest email', {
