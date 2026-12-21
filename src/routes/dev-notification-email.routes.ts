@@ -42,6 +42,12 @@ export function createDevNotificationEmailRouter(): Router | null {
       <form method="post" action="${PATH}">
         <button type="submit" name="lookbackHours" value="24">寄送最近 24 小時的通知摘要給我</button>
         <button type="submit" name="lookbackHours" value="2160">寄送最近 90 天的通知摘要給我</button>
+      </form>
+      <h2>逐類驗收通知信</h2>
+      <form method="post" action="${PATH}">
+        <input type="hidden" name="lookbackHours" value="2160">
+        <button type="submit" name="mode" value="separate">依真實通知類型各寄一封給我</button>
+        <button type="submit" name="mode" value="all-types">所有通知類型各寄一封給我（缺少真實通知的類型使用標示的測試資料）</button>
       </form>`);
   }));
 
@@ -50,12 +56,16 @@ export function createDevNotificationEmailRouter(): Router | null {
     if (req.get('origin') !== DEV_SERVER_ORIGIN) throw new ForbiddenError('僅允許 dev 後端同源表單寄送');
 
     const lookbackHours = req.body?.lookbackHours === '24' ? 24 : req.body?.lookbackHours === '2160' ? 2160 : undefined;
-    if (lookbackHours === undefined || Object.keys(req.body).length !== 1) throw new BadRequestError('無效的寄送範圍');
+    const mode = req.body?.mode === 'separate' || req.body?.mode === 'all-types' ? req.body.mode as 'separate' | 'all-types' : undefined;
+    if (lookbackHours === undefined || Object.keys(req.body).length !== (mode ? 2 : 1) ||
+        Object.keys(req.body).some(key => key !== 'lookbackHours' && key !== 'mode') || (req.body.mode !== undefined && !mode)) {
+      throw new BadRequestError('無效的寄送範圍');
+    }
     const queue = getNotificationEmailQueue();
     if (!queue) throw new ServiceUnavailableError('通知信佇列未啟動');
 
-    const jobId = `dev-notification-email-${userId}-${lookbackHours}-${Math.floor(Date.now() / JOB_WINDOW_MS)}`;
-    await queue.add(MANUAL_NOTIFICATION_EMAIL_JOB, { recipientId: userId, lookbackHours }, { jobId, attempts: 1 });
+    const jobId = `dev-notification-email-${userId}-${lookbackHours}${mode ? `-${mode}` : ''}-${Math.floor(Date.now() / JOB_WINDOW_MS)}`;
+    await queue.add(MANUAL_NOTIFICATION_EMAIL_JOB, { recipientId: userId, lookbackHours, ...(mode ? { mode } : {}) }, { jobId, attempts: 1 });
     res.redirect(303, `${PATH}/${jobId}`);
   }));
 
@@ -69,7 +79,9 @@ export function createDevNotificationEmailRouter(): Router | null {
 
     const state = await job.getState();
     const result = job.returnvalue as ManualNotificationEmailResult | undefined;
-    const message = state === 'completed' && result?.sent
+    const message = state === 'completed' && result?.deliveries?.length
+      ? `<p>已寄送 ${result.deliveries.filter(delivery => delivery.sent).length} / ${result.deliveries.length} 封</p><ul>${result.deliveries.map(delivery => `<li>${delivery.sent ? '已寄送' : '寄送失敗'}：${escapeHtml(delivery.subject)}${delivery.sample ? '（DEV 測試資料）' : '（真實通知）'}</li>`).join('')}</ul>`
+      : state === 'completed' && result?.sent
       ? `<p>已寄送：${escapeHtml(result.subject ?? '')}（${result.eventCount} 筆通知）</p>`
       : state === 'completed' ? '<p>沒有符合寄送條件的通知。</p>'
         : state === 'failed' ? '<p>寄送失敗。</p>' : '<p>寄送處理中。</p>';

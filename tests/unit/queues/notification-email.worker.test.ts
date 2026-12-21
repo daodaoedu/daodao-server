@@ -248,6 +248,72 @@ describe('NotificationEmailWorker — processNotificationEmailJob', () => {
   // --------------------------------------------------------------------------
 
   describe('正常發送', () => {
+    it('按真實事件類型各寄一封，群組一般訊息與提及使用不同主旨', async () => {
+      const template = jest.requireMock('@/services/email/notification-digest-template');
+      const actual = jest.requireActual<typeof import('@/services/email/notification-digest-template')>('@/services/email/notification-digest-template');
+      for (let i = 0; i < 3; i++) {
+        template.generateNotificationDigestSubject.mockImplementationOnce(actual.generateNotificationDigestSubject);
+        template.generateNotificationDigestHtml.mockImplementationOnce(actual.generateNotificationDigestHtml);
+      }
+      const job = { ...makeJob(), name: 'notification-email-manual', data: { recipientId: 2, lookbackHours: 2160, mode: 'separate' } };
+      prismaMock.notification_events.findMany.mockResolvedValue([
+        makeEvent({ type: 'PracticeCreated', payload: { actorName: 'Bob', practice_title: '實踐 A' } }),
+        makeEvent({ type: 'PracticeCreated', payload: { actorName: 'Bob', practice_title: '實踐 B' } }),
+        makeEvent({ type: 'ChatMessage', payload: { actorName: 'Bob', chatNotificationKind: 'general' } }),
+        makeEvent({ type: 'ChatMessage', payload: { actorName: 'Bob', chatNotificationKind: 'mention' } }),
+        makeEvent({ recipient_id: 3, type: 'Comment', payload: { actorName: 'OTHER PRIVATE EVENT' } }),
+      ] as any);
+      prismaMock.notification_preferences.findMany.mockResolvedValue([]);
+      prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as any);
+
+      await expect(capturedProcessor!(job)).resolves.toMatchObject({ sent: true, eventCount: 4, deliveries: expect.arrayContaining([expect.objectContaining({ sent: true, sample: false })]) });
+      expect(mockSendEmail).toHaveBeenCalledTimes(3);
+      const emails = mockSendEmail.mock.calls.map(([email]) => email);
+      expect(emails.map(email => email.subject)).toEqual(expect.arrayContaining([
+        '【島島阿學】Alice，你關注的人建立了新的主題實踐',
+        '【島島阿學】Alice，你的群組聊天室有新訊息',
+        '【島島阿學】Alice，有人在群組聊天室提及了你',
+      ]));
+      expect(emails.every(email => email.to === 'alice@example.com' && !email.html.includes('OTHER PRIVATE EVENT') && !email.html.includes('DEV 測試資料'))).toBe(true);
+    });
+
+    it('所有通知類型逐封寄出，真實事件保留，缺少的類型明確標示測試資料', async () => {
+      const template = jest.requireMock('@/services/email/notification-digest-template');
+      const actual = jest.requireActual<typeof import('@/services/email/notification-digest-template')>('@/services/email/notification-digest-template');
+      for (let i = 0; i < 20; i++) {
+        template.generateNotificationDigestSubject.mockImplementationOnce(actual.generateNotificationDigestSubject);
+        template.generateNotificationDigestHtml.mockImplementationOnce(actual.generateNotificationDigestHtml);
+      }
+      const job = { ...makeJob(), name: 'notification-email-manual', data: { recipientId: 2, lookbackHours: 2160, mode: 'all-types' } };
+      prismaMock.notification_events.findMany.mockResolvedValue([
+        makeEvent({ type: 'PracticeCreated', payload: { actorName: 'Bob', practice_title: '真正的實踐' } }),
+        makeEvent({ type: 'Comment', recipient_id: 3, payload: { actorName: 'OTHER PRIVATE EVENT' } }),
+      ] as any);
+      prismaMock.notification_preferences.findMany.mockResolvedValue([]);
+      prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as any);
+
+      await expect(capturedProcessor!(job)).resolves.toMatchObject({ sent: true, eventCount: 1 });
+      const emails = mockSendEmail.mock.calls.map(([email]) => email);
+      expect(emails).toHaveLength(20);
+      expect(new Set(emails.map(email => email.subject)).size).toBe(20);
+      expect(emails.filter(email => email.html.includes('DEV 測試資料'))).toHaveLength(19);
+      expect(emails.find(email => email.subject.includes('建立了新的主題實踐'))?.html).toContain('真正的實踐');
+      expect(emails.every(email => email.to === 'alice@example.com' && !email.html.includes('OTHER PRIVATE EVENT'))).toBe(true);
+    });
+
+    it('即使本人無真實通知，明確指定全類型測試仍可寄送全部範例並回報個別失敗', async () => {
+      const job = { ...makeJob(), name: 'notification-email-manual', data: { recipientId: 2, lookbackHours: 2160, mode: 'all-types' } };
+      prismaMock.notification_events.findMany.mockResolvedValue([]);
+      prismaMock.notification_preferences.findMany.mockResolvedValue([]);
+      prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as any);
+      mockSendEmail.mockResolvedValueOnce({ success: false, error: 'test delivery failure' });
+
+      const result = await capturedProcessor!(job);
+      expect(result).toMatchObject({ sent: true, eventCount: 0, deliveries: expect.arrayContaining([expect.objectContaining({ sent: false, sample: true })]) });
+      expect(mockSendEmail).toHaveBeenCalledTimes(20);
+      expect(mockSendEmail.mock.calls.every(([email]) => email.to === 'alice@example.com')).toBe(true);
+    });
+
     it('手動寄送僅查詢和寄送指定 dev 收件者的實際通知', async () => {
       const job = { ...makeJob(), name: 'notification-email-manual', data: { recipientId: 2, lookbackHours: 2160 } };
       prismaMock.notification_events.findMany.mockResolvedValue([
