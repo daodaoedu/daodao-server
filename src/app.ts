@@ -406,6 +406,10 @@ export function setupTypescriptRoutes(app: express.Application) {
   // 靜態文件服務（必須在錯誤處理之前）
   // 使用 process.cwd() 而不是 __dirname，因為編譯後 __dirname 會指向 dist/src/
   // 而 public 資料夾在 /app/public（專案根目錄）
+  // 郵件圖示需可由網頁版郵件客戶端跨來源載入。
+  app.use('/images/emails', express.static(path.join(process.cwd(), 'public', 'images', 'emails'), {
+    setHeaders: (res) => res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin'),
+  }));
   app.use(express.static(path.join(process.cwd(), 'public')));
   console.log('📁 靜態文件服務已初始化');
 

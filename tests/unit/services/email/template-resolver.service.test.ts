@@ -78,6 +78,10 @@ describe('EmailTemplateResolver', () => {
       // DB body 是 inner fragment，仍要套上 base-template 的外殼
       expect(result.html).toContain('<!DOCTYPE html');
       expect(result.html).toContain('</body>');
+      expect(result.html).toContain('threads-gray.png');
+      expect(result.html).toContain('instagram-gray.png');
+      expect(result.html).toContain('linkedin-gray.png');
+      expect(result.html).not.toContain('facebook');
     });
 
     it('依 referralGroup 讀對應的歡迎信 slug', async () => {

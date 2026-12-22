@@ -83,6 +83,13 @@ describe('route mounting', () => {
 
   beforeEach(() => mockSubmitBugReport.mockReset().mockResolvedValue({ id: 1 }));
 
+  it.each(['threads', 'instagram', 'linkedin'])('serves the grey %s email icon for cross-origin clients', async (name) => {
+    const res = await request(app).get(`/images/emails/${name}-gray.png`);
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/^image\/png/);
+    expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+  });
+
   it('POST /api/v1/feedback/bug-report is mounted: unauthenticated request gets 401, not 404', async () => {
     const res = await submit(app);
     expect(res.status).toBe(401);
