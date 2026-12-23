@@ -16,14 +16,27 @@ import { loggerService } from '../services/logging/logger.service';
 export const NOTIFICATION_INAPP_QUEUE_NAME = 'notification-inapp';
 export const NOTIFICATION_EMAIL_QUEUE_NAME = 'notification-email';
 export const NOTIFICATION_WEEKLY_QUEUE_NAME = 'notification-weekly';
+export const MANUAL_NOTIFICATION_EMAIL_JOB = 'notification-email-manual';
+export const MANUAL_NOTIFICATION_LOOKBACK_HOURS = [24, 2160] as const;
 
 // ─── Job Data 型別 ─────────────────────────────────────────────────────────────
 
 /** In-App 批次 job data（repeatable，無額外 payload） */
 export type NotificationInAppJobData = Record<string, never>;
 
-/** Email 批次 job data（repeatable，無額外 payload） */
-export type NotificationEmailJobData = Record<string, never>;
+/** 手動測試只允許指定一位收件者，排程仍使用空 payload。 */
+export interface ManualNotificationEmailJobData {
+  recipientId: number;
+  lookbackHours: (typeof MANUAL_NOTIFICATION_LOOKBACK_HOURS)[number];
+  mode?: 'separate' | 'all-types';
+}
+
+export type NotificationEmailJobData = Record<string, never> | ManualNotificationEmailJobData;
+
+/** 只開放正式 dev 部署，其他環境不執行手動寄信。 */
+export function isManualNotificationEmailEnabled(): boolean {
+  return process.env.APP_ENV === 'dev';
+}
 
 /** 週報 job data（repeatable，無額外 payload） */
 export type NotificationWeeklyJobData = Record<string, never>;

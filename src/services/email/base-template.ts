@@ -27,15 +27,18 @@ export const EMAIL_COLORS = {
 /**
  * 郵件資源連結
  */
+const socialIconBaseUrl = ['dev', 'development'].includes(process.env.NODE_ENV ?? '')
+  ? 'https://server-dev.daodao.so'
+  : 'https://server.daodao.so';
+
 export const EMAIL_ASSETS = {
   logo: 'https://assets.daodao.so/images/emails/logo.png',
   banner: 'https://assets.daodao.so/images/emails/banner.png',
   mascot: 'https://assets.daodao.so/images/emails/joyride.png',
   arrow: 'https://assets.daodao.so/images/emails/arrow-right-outline.png',
-  threads: 'https://assets.daodao.so/images/emails/threads.png',
-  facebook: 'https://assets.daodao.so/images/emails/facebook.png',
-  instagram: 'https://assets.daodao.so/images/emails/instagram.png',
-  linkedin: 'https://assets.daodao.so/images/emails/linkedin.png',
+  threads: `${socialIconBaseUrl}/images/emails/threads-gray.png`,
+  instagram: `${socialIconBaseUrl}/images/emails/instagram-gray.png`,
+  linkedin: `${socialIconBaseUrl}/images/emails/linkedin-gray.png`,
 } as const;
 
 /**
@@ -43,7 +46,6 @@ export const EMAIL_ASSETS = {
  */
 export const SOCIAL_LINKS = {
   threads: 'https://www.threads.net/@daodao_learn',
-  facebook: 'https://www.facebook.com/daodaoedu/',
   instagram: 'https://www.instagram.com/daodao_learn/',
   linkedin: 'https://www.linkedin.com/company/daodaolearn/',
 } as const;
@@ -249,11 +251,6 @@ export const generateFooter = (unsubscribeUrl?: string): string => {
               <td style="padding: 0 8px;">
                 <a href="${SOCIAL_LINKS.threads}" style="text-decoration: none;">
                   <img src="${EMAIL_ASSETS.threads}" alt="Threads" width="32" height="32" style="display: block; width: 32px; height: 32px;">
-                </a>
-              </td>
-              <td style="padding: 0 8px;">
-                <a href="${SOCIAL_LINKS.facebook}" style="text-decoration: none;">
-                  <img src="${EMAIL_ASSETS.facebook}" alt="Facebook" width="32" height="32" style="display: block; width: 32px; height: 32px;">
                 </a>
               </td>
               <td style="padding: 0 8px;">

@@ -22,6 +22,7 @@ import {
   getUserParamsSchema,
   getUserQuerySchema,
   userSuccessResponseSchema,
+  publicUserSuccessResponseSchema,
   usersListResponseSchema,
   createUserResponseSchema,
   updateUserResponseSchema,
@@ -50,6 +51,11 @@ import {
   preferencesQuerySchema,
   updatePreferencesSchema
 } from '../validators/me.validators';
+import {
+  profilePortfolioSchema,
+  replaceServicesSchema,
+  servicesResponseSchema
+} from '../validators/profile-portfolio.validator';
 import { userFollowRouter } from './follow.routes';
 
 const router = Router();
@@ -218,6 +224,10 @@ registry.registerPath({
               contactList: { type: 'string', description: '聯絡資訊 (JSON 字串)' },
               professionalField: { type: 'string', description: '專業領域 (JSON 字串)' },
               personalSlogan: { type: 'string', description: '個人標語' },
+              professionalTitle: { type: 'string', maxLength: 80, description: '專業稱謂（傳空字串清空）' },
+              contactEmail: { type: 'string', maxLength: 255, description: '聯絡信箱，省略保留，空字串清空，自訂地址不影響帳號信箱', example: 'contact@example.test' },
+              isEmailPublic: { type: 'boolean', description: '是否公開個人檔案的電子郵件' },
+              hideConnectionsCount: { type: 'boolean', description: '是否在公開個人檔案隱藏連結數' },
               referralSource: { type: 'string', description: '資訊來源' },
               customId: { type: 'string', description: '自訂 ID' }
             }
@@ -349,7 +359,7 @@ registry.registerPath({
       description: '成功獲取用戶資料',
       content: {
         'application/json': {
-          schema: userSuccessResponseSchema
+          schema: publicUserSuccessResponseSchema
         }
       }
     },
@@ -701,6 +711,33 @@ router.get('/preferences/available',
   userController.getAvailablePreferences as RequestHandler
 );
 
+registry.registerPath({
+  method: 'put',
+  path: '/api/v1/users/me/portfolio/services',
+  tags: ['Users'],
+  summary: '燈塔夥伴替換自己的作品集服務',
+  security: [{ bearerAuth: [] }],
+  request: {
+    body: { required: true, content: { 'application/json': { schema: replaceServicesSchema } } }
+  },
+  responses: {
+    200: {
+      description: '已儲存服務',
+      content: { 'application/json': { schema: servicesResponseSchema } }
+    },
+    400: { $ref: '#/components/responses/BadRequestError' },
+    401: { $ref: '#/components/responses/UnauthorizedError' },
+    403: { $ref: '#/components/responses/ForbiddenError' },
+    500: { $ref: '#/components/responses/InternalServerError' }
+  }
+});
+
+router.put('/me/portfolio/services',
+  authenticate,
+  validate(replaceServicesSchema, 'body'),
+  userController.updateProfileServices as RequestHandler
+);
+
 /**
  * GET /api/v1/users/profile/{identifier} - 取得 Profile 聚合資料
  */
@@ -733,17 +770,25 @@ registry.registerPath({
               customId: z.string().nullable(),
               photoURL: z.string().nullable(),
               headline: z.string().nullable(),
+              professionalTitle: z.string().nullable(),
               educationStage: z.string().nullable(),
               recentPracticeCount: z.number(),
               commonCirclesCount: z.number().nullable(),
               hideConnectionsCount: z.boolean(),
+              portfolio: profilePortfolioSchema,
+              publicEmailStatus: z.enum(['private', 'empty', 'available']).openapi({
+                description: 'private 未同意或非公開檔案，empty 已同意但無有效地址，available 有可公開的聯絡信箱',
+                example: 'available'
+              }),
+              publicEmail: z.string().email().nullable().openapi({
+                description: '僅 available 提供聯絡信箱，其他狀態回傳 null',
+                example: 'contact@example.test'
+              }),
               connectionsCount: z.number().nullable(),
               contactList: z.object({
                 instagram: z.string().nullable(),
-                discord: z.string().nullable(),
-                line: z.string().nullable(),
-                facebook: z.string().nullable(),
                 threads: z.string().nullable(),
+                x: z.string().nullable(),
                 linkedin: z.string().nullable(),
                 github: z.string().nullable(),
                 website: z.string().nullable()
@@ -828,7 +873,7 @@ registry.registerPath({
       description: '成功獲取用戶資料',
       content: {
         'application/json': {
-          schema: userSuccessResponseSchema
+          schema: publicUserSuccessResponseSchema
         }
       }
     },
@@ -915,10 +960,10 @@ registry.registerPath({
   },
   responses: {
     200: {
-      description: '用戶資料更新成功',
+      description: '本人取得完整設定，代為更新他人的回應排除私人信箱與公開設定',
       content: {
         'application/json': {
-          schema: updateUserResponseSchema
+          schema: z.union([updateUserResponseSchema, publicUserSuccessResponseSchema])
         }
       }
     },

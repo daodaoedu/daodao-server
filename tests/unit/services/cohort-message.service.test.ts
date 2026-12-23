@@ -15,6 +15,10 @@ const createdComment = (targetType: string, targetId: number, content = '加油'
 });
 const givenCoachParticipantPractice = (): void => {
   prismaMock.cohorts.findFirst.mockResolvedValue(cohort as never);
+  prismaMock.$queryRaw.mockImplementation((query) => {
+    const sql = 'sql' in query ? query.sql : query.join(' ');
+    return Promise.resolve(sql.includes('FOR SHARE') ? [cohort] : []) as never;
+  });
   prismaMock.cohort_enrollments.findFirst.mockResolvedValue(enrollment as never);
   prismaMock.practices.findFirst.mockResolvedValue(practice as never);
 };
@@ -83,6 +87,121 @@ describe('cohortMessageService', () => {
   });
 
   describe('sendMessage', () => {
+    describe('reply to a visible thread', () => {
+      const send = (id = 501, visibility: 'private' | 'public' = 'private') =>
+        cohortMessageService.sendMessage(2, 8, 42, 77, {
+          practiceId: 31, body: '加油', submissionId: SUBMISSION, replyToCommentId: id, replyToVisibility: visibility
+        });
+
+      beforeEach(() => {
+        givenCoachParticipantPractice();
+        prismaMock.practices.findMany.mockResolvedValue([{ id: 31, user_id: 77 }] as never);
+        prismaMock.practice_checkins.findMany.mockResolvedValue([] as never);
+        prismaMock.cohort_messages.findMany.mockResolvedValue([] as never);
+        prismaMock.cohort_messages.findFirst.mockResolvedValue(null);
+        const root = { ...createdComment('practice', 31), visibility: 'public', user_id: 77 };
+        prismaMock.comments.findMany.mockResolvedValue([
+          root,
+          { ...createdComment('practice', 31), id: 501, parent_id: 500 },
+          { ...createdComment('practice', 31), id: 502, user_id: 89 },
+        ] as never);
+        prismaMock.comments.create.mockResolvedValue({ ...createdComment('practice', 31), id: 503, parent_id: 500 } as never);
+        prismaMock.cohort_messages.create.mockResolvedValue({ id: 70 } as never);
+      });
+
+      it.each([[500, 'public'], [501, 'private']] as const)('replies to %s under the original comment with the selected visibility', async (id, visibility) => {
+        const result = await send(id, visibility);
+        expect(prismaMock.comments.create).toHaveBeenCalledWith(expect.objectContaining({
+          data: expect.objectContaining({ target_type: 'practice', target_id: 31, parent_id: 500, visibility })
+        }));
+        expect(result.item.parentId).toBe(500);
+        expect(createEvent).toHaveBeenCalledTimes(1);
+      });
+
+      it('preserves the owner and root author notifications for a public reply by a third person', async () => {
+        prismaMock.comments.findMany.mockResolvedValue([
+          { ...createdComment('practice', 31), visibility: 'public', user_id: 89 },
+        ] as never);
+        prismaMock.comments.create.mockResolvedValue({
+          ...createdComment('practice', 31), visibility: 'public', id: 503, parent_id: 500
+        } as never);
+        await send(500, 'public');
+        expect(createEvent).toHaveBeenCalledTimes(2);
+        expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
+          type: 'Comment', actorId: 42, recipientId: 77, entityType: 'comment', entityId: 503
+        }));
+        expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
+          type: 'CommentReply', actorId: 42, recipientId: 89, entityType: 'comment', entityId: 503,
+          payload: expect.objectContaining({ parent_comment_id: 500, content: '加油' })
+        }));
+      });
+
+      it('does not forward a private reply to another coach who wrote the public root', async () => {
+        prismaMock.comments.findMany.mockResolvedValue([
+          { ...createdComment('practice', 31), visibility: 'public', user_id: 89 },
+          { ...createdComment('practice', 31), id: 501, parent_id: 500 },
+        ] as never);
+        await send();
+        expect(createEvent).toHaveBeenCalledTimes(1);
+        expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
+          type: 'Comment', recipientId: 77, entityType: 'comment', entityId: 503
+        }));
+      });
+
+      it.each([502, 999])('rejects invisible or missing comment %s without side effects', async id => {
+        await expect(send(id)).rejects.toBeInstanceOf(NotFoundError);
+        expect(prismaMock.comments.create).not.toHaveBeenCalled();
+        expect(createEvent).not.toHaveBeenCalled();
+      });
+
+      it('rejects visibility changes before writing', async () => {
+        await expect(send(500)).rejects.toBeInstanceOf(ConflictError);
+        expect(prismaMock.comments.create).not.toHaveBeenCalled();
+      });
+
+      it('rejects another target and preserves a check-in when replying to a linked private comment', async () => {
+        prismaMock.practice_checkins.findFirst.mockResolvedValue({ id: 9 } as never);
+        prismaMock.practice_checkins.findMany.mockResolvedValue([{ id: 9, practice_id: 31, user_id: 77 }] as never);
+        prismaMock.comments.findMany.mockResolvedValue([{ ...createdComment('checkin', 9), user_id: 43 }] as never);
+        prismaMock.cohort_messages.findMany.mockResolvedValue([
+          { id: 85, practice_id: 31, checkin_id: 9, recipient_user_id: 77, comment_id: 500 }
+        ] as never);
+        await expect(send(500)).rejects.toBeInstanceOf(NotFoundError);
+        expect(prismaMock.comments.create).not.toHaveBeenCalled();
+        await cohortMessageService.sendMessage(2, 8, 42, 77, {
+          practiceId: 31, checkinId: 9, body: '加油', submissionId: SUBMISSION, replyToCommentId: 500
+        });
+        expect(prismaMock.comments.create).toHaveBeenCalledWith(expect.objectContaining({
+          data: expect.objectContaining({ target_type: 'checkin', target_id: 9, parent_id: 500, visibility: 'private' })
+        }));
+      });
+
+      it('blocks a reply after archiving or loss of coach access', async () => {
+        prismaMock.cohorts.findFirst.mockResolvedValueOnce({ ...cohort, status: 'archived' } as never).mockResolvedValueOnce(null);
+        await expect(send()).rejects.toBeInstanceOf(ConflictError);
+        await expect(send()).rejects.toBeInstanceOf(ForbiddenError);
+        expect(prismaMock.comments.create).not.toHaveBeenCalled();
+        expect(createEvent).not.toHaveBeenCalled();
+      });
+
+      it('replays the same reply only for the identical selected node, without duplicate notifications', async () => {
+        prismaMock.cohort_messages.findFirst.mockResolvedValue({
+          ...existing('加油'), comment_id: 503, comment: { ...createdComment('practice', 31), id: 503, parent_id: 500 }
+        } as never);
+        prismaMock.$queryRaw.mockResolvedValue([{ selected: '501' }]);
+        await expect(send()).resolves.toMatchObject({ created: false, item: { parentId: 500, visibility: 'private' } });
+        await expect(send(500, 'public')).rejects.toBeInstanceOf(ConflictError);
+        expect(prismaMock.comments.create).not.toHaveBeenCalled();
+        expect(createEvent).not.toHaveBeenCalled();
+      });
+
+      it('does not replay a top-level submission as a reply', async () => {
+        prismaMock.cohort_messages.findFirst.mockResolvedValue(existing('加油') as never);
+        await expect(send()).rejects.toBeInstanceOf(ConflictError);
+        expect(createEvent).not.toHaveBeenCalled();
+      });
+    });
+
     it('404s without writing anything when the check-in does not belong to the practice', async () => {
       givenCoachParticipantPractice();
       prismaMock.practice_checkins.findFirst.mockResolvedValue(null);

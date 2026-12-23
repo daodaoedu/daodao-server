@@ -61,6 +61,7 @@ suite('cohort schedule actual PostgreSQL round-trip', () => {
     const edited = sessions.map((session, index) => index === 1 ? { ...session, startTime: '21:00', endTime: '22:00' } : session);
     await cohortService.update(program, created.id, { sessions: edited }, actor);
     const reloaded = await cohortService.get(program, created.id, actor);
+    expect(reloaded.sessions.map(item => item.id)).toEqual(created.sessions.map(item => item.id));
     expect(reloaded.sessions.map(({ id: _id, ...rest }) => rest)).toEqual(edited);
     const timezoneChanged = await cohortService.update(program, created.id, { timezone: 'Asia/Tokyo' }, actor);
     expect(timezoneChanged.timezone).toBe('Asia/Tokyo');

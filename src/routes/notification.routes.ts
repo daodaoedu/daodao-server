@@ -8,6 +8,7 @@ import { Router } from 'express';
 import { registry } from '../config/openapi-registry';
 import { authenticate } from '../middleware/auth';
 import { strictLimiter } from '../middleware/rate-limit.middleware';
+import { createDevNotificationEmailRouter } from './dev-notification-email.routes';
 import {
   getPreferences,
   updatePreferences,
@@ -120,6 +121,9 @@ registry.registerPath({
 });
 
 const router = Router();
+
+const devNotificationEmailRouter = createDevNotificationEmailRouter();
+if (devNotificationEmailRouter) router.use(devNotificationEmailRouter);
 
 // ============================================================================
 // 退訂路由（公開，不需登入）

@@ -1,3 +1,4 @@
+import googleCalendarRoutes from './google-calendar.routes';
 /**
  * 我的 API 路由
  * 處理使用者個人相關的路由定義
@@ -34,6 +35,7 @@ import { myChallengesResponseSchema } from '@/validators/challenge.validator';
 import { apiSuccessResponseSchema } from '@/validators/api-response.validators';
 
 const router = Router();
+router.use('/google-calendar', googleCalendarRoutes);
 
 // ============================================================================
 // OpenAPI 路由定義（使用 registry.registerPath）

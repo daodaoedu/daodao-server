@@ -195,6 +195,8 @@ describe('GET /profile/:userId', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.viewerIsLocked).toBe(true);
     expect(res.body.data.answersNeeded).toBe(2); // 5 - 3
+    expect(res.body.data.questions[0]).toMatchObject({ id: 1, answer: null });
+    expect(res.text).not.toContain('看影片');
   });
 
   it('訪客（未登入）→ 無 viewerIsLocked 欄位', async () => {
@@ -221,6 +223,21 @@ describe('GET /profile/:userId', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.viewerIsLocked).toBeUndefined();
     expect(res.body.data.answersNeeded).toBeUndefined();
+    expect(res.body.data.questions[0]).toMatchObject({ prompt: '問題', answer: null });
+    expect(res.text).not.toContain('答案');
+  });
+
+  it('解鎖的登入者仍可讀到答案', async () => {
+    prismaMock.users.findFirst.mockResolvedValue({ id: 99 } as never);
+    prismaMock.$queryRaw.mockResolvedValueOnce([{
+      id: 1, prompt: '問題', question_type: 'choice', options: [],
+      is_new_user_priority: false, answer_id: 10, selected_value: '答案',
+      text_answer: null, resonance_count: 0, answer_created_at: new Date(), answer_updated_at: null
+    }]).mockResolvedValueOnce([{ count: 5 }]);
+    const res = await auth(request(app).get(`${API}/profile/550e8400-e29b-41d4-a716-446655440099`));
+    expect(res.status).toBe(200);
+    expect(res.body.data.viewerIsLocked).toBe(false);
+    expect(res.body.data.questions[0].answer).toMatchObject({ id: 10, selectedValue: '答案' });
   });
 });
 

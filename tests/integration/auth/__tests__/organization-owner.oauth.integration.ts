@@ -275,6 +275,64 @@ afterAll(async () => {
 });
 
 describe('Actual Passport / Redis / PostgreSQL owner invitation flow', () => {
+  it('keeps the profile email independent of login, including omission, explicit clearing and new sessions', async () => {
+    const owner = await account('profile');
+    const visitor = await login(await account('viewer'));
+    let cookie = await login(owner);
+    const where = { id: owner.id };
+    const row = await prisma.users.update({ where, data: { is_open_profile: true } });
+    const profile = '/api/v1/users/profile/' + row.external_id;
+    const me = async () => (await request(server).get('/api/v1/users/me').set('Cookie', cookie).expect(200)).body.data;
+    const put = (fields: Record<string, string>) => request(server).put('/api/v1/users/me').set('Cookie', cookie).field(fields);
+    async function check(status: string, address: string | null) {
+      for (const session of [null, visitor, cookie]) {
+        const req = request(server).get(profile);
+        if (session) req.set('Cookie', session);
+        const { body: { data } } = await req.expect(200);
+        expect(data).toMatchObject({ publicEmailStatus: status, publicEmail: address });
+        expect(JSON.stringify(data)).not.toMatch(/"(contactEmail|email|googleRegistrationEmail|isEmailPublic|facebook|discord|line)":/);
+      }
+    }
+    expect(await me()).toMatchObject({ isEmailPublic: false, contactEmail: null });
+    await check('private', null);
+    await put({ isEmailPublic: 'true' }).expect(200);
+    await check('empty', null);
+    const original = 'original@example.test';
+    await prisma.users.update({ where, data: { google_registration_email: original } });
+    await prisma.contacts.update({ where: { id: row.contact_id! }, data: { fb: 'old', discord: 'old', line: 'old' } });
+    await put({ hideConnectionsCount: 'true' }).expect(200);
+    expect(await me()).toMatchObject({ contactEmail: original, hideConnectionsCount: true });
+    await check('available', original);
+    const x = 'https://x.com/example';
+    await put({ professionalTitle: '職涯諮詢師', contactList: JSON.stringify({ x }) }).expect(200);
+    await put({ contactList: JSON.stringify({ x: 'invalid' }) }).expect(400);
+    expect((await request(server).get(profile).expect(200)).body.data).toMatchObject({
+      professionalTitle: '職涯諮詢師', contactList: { x }, connectionsCount: null
+    });
+    const custom = 'custom@example.test';
+    expect((await put({ contactEmail: custom }).expect(200)).body.data.contactEmail).toBe(custom);
+    await put({ contactEmail: 'invalid' }).expect(400);
+    await put({ hideConnectionsCount: 'false', professionalTitle: '', contactList: JSON.stringify({ x: '' }) }).expect(200);
+    expect((await request(server).get(profile).expect(200)).body.data).toMatchObject({
+      professionalTitle: null, contactList: { x: null }, connectionsCount: 0
+    });
+    expect(await me()).toMatchObject({ contactEmail: custom, isEmailPublic: true });
+    await check('available', custom);
+    await put({ isEmailPublic: 'false' }).expect(200);
+    await check('private', null);
+    expect(await me()).toMatchObject({ contactEmail: custom, isEmailPublic: false });
+    await put({ isEmailPublic: 'true' }).expect(200);
+    expect((await put({ contactEmail: '' }).expect(200)).body.data.contactEmail).toBeNull();
+    await put({ hideConnectionsCount: 'true' }).expect(200);
+    cookie = await login(owner);
+    expect(await me()).toMatchObject({ contactEmail: null, isEmailPublic: true });
+    await check('empty', null);
+    expect(await prisma.users.findUniqueOrThrow({ where, include: { contacts: true } })).toMatchObject({
+      contact_email: '', google_registration_email: original,
+      contacts: { email: owner.email, fb: 'old', discord: 'old', line: 'old' }
+    });
+  });
+
   it('repeats first registration with the same provider identity in clean owned data and keeps signup sessions usable in Lighthouse', async () => {
     // A stable Google identity is new to the application whenever its owned app
     // data is absent. The provider's token/profile HTTP is controlled by Nock;
@@ -321,6 +379,9 @@ describe('Actual Passport / Redis / PostgreSQL owner invitation flow', () => {
         if (!user.external_id) throw new Error('Persisted signup user must have a public UUID.');
         expect(claims).toMatchObject({ id: user.id, _id: user.external_id, isTemp: false });
         expect(user.verified_login_email).toBe(identity.email);
+        expect(user.google_registration_email).toBe(identity.email);
+        const info = await request(server).get('/api/v1/users/me').set('Cookie', formalCookie).expect(200);
+        expect(info.body.data).toMatchObject({ contactEmail: identity.email, isEmailPublic: false });
         expect(await prisma.temp_users.count({ where: { google_id: identity.subject } })).toBe(0);
         const me = await request(server).get('/api/v1/auth/me').set('Cookie', formalCookie).expect(200);
         expect(me.body.data).toMatchObject({ isTemporary: false, user: { id: user.external_id } });

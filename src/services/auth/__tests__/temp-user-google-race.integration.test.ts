@@ -43,6 +43,7 @@ describeDatabase('Google temporary identity real PostgreSQL concurrency', () => 
       "name" VARCHAR(255) NOT NULL,
       "photo_url" TEXT,
       "verified_login_email" VARCHAR(255),
+      "google_registration_email" VARCHAR(255),
       "created_date" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updated_date" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "expires_at" TIMESTAMPTZ NOT NULL DEFAULT (now() + INTERVAL '30 days')

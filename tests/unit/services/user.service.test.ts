@@ -116,6 +116,7 @@ describe('User Service', () => {
   const createTestTempUser = (overrides = {}) => ({
     id: 1,
     verified_login_email: null,
+    google_registration_email: null,
     name: 'Test User',
     email: 'test@example.com',
     google_id: 'google-123',
@@ -148,6 +149,7 @@ describe('User Service', () => {
     fb: null,
     // New fields added to contacts table
     threads: null,
+    x: null,
     linkedin: null,
     github: null,
     website: null,
@@ -462,6 +464,29 @@ describe('User Service', () => {
         existingUser.id,
         prismaMock // The transaction object is actually the prismaMock itself
       );
+    });
+
+    it.each([
+      [null, undefined, 'original@example.test'],
+      ['', undefined, null],
+      ['existing@example.test', undefined, 'existing@example.test'],
+      [null, '', null],
+      ['', 'custom@example.test', 'custom@example.test']
+    ] as const)('preserves or edits contact email %p with %p', async (stored, input, expected) => {
+      const account = createTestUser({
+        google_registration_email: 'original@example.test',
+        contact_email: stored,
+        contacts: { id: 1, email: 'login@example.test' }
+      });
+      prismaMock.users.findUnique
+        .mockResolvedValueOnce(account)
+        .mockResolvedValueOnce({ ...account, contact_email: input ?? stored });
+      const update = input === undefined ? { isEmailPublic: true } : { contactEmail: input };
+      const result = await userService.updateUser(account.external_id, update);
+      expect(prismaMock.users.update.mock.calls[0][0].data.contact_email).toBe(input);
+      expect(result.data.contactEmail).toBe(expected);
+      expect(result.data.email).toBe('login@example.test');
+      expect(prismaMock.contacts.update).not.toHaveBeenCalled();
     });
 
     it('should handle contact information updates', async () => {
