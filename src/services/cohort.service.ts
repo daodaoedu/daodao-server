@@ -1,6 +1,7 @@
 import { cohortRecurrenceRuleSchema } from '../validators/cohort.validators';
 import type { CreateCohortInput, CohortResponse, OrganizationCohortResponse, UpdateCohortInput, CohortUpdateResult, CohortSessionInput } from '../validators/cohort.validators';
 import { ACTIVE_PROGRAM_WHERE, COHORT_ARCHIVE_REASONS } from '../constants/archive-state';
+import { PROGRAM_KINDS } from '../constants/program-kind';
 import { writeLighthouseAudit } from '../utils/lighthouse-audit';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../middleware/error.middleware';
 import { prisma } from './database/prisma.service';
@@ -254,7 +255,8 @@ const list = async (programId: number, userId: number): Promise<CohortResponse[]
 const listByOrganization = async (organizationId: number, userId: number): Promise<OrganizationCohortResponse[]> => {
   await assertOrganization(organizationId, userId);
   const rows = await prisma.cohorts.findMany({
-    where: { deleted_at: null, program: { organization_id: organizationId, ...ACTIVE_PROGRAM_WHERE } },
+    // 與系列頁（programService.list）同口徑只列燈塔系列；共同挑戰由內部後台管理，列出來會讓「編輯場次設定」落到空的系列頁（#639 TP-04）
+    where: { deleted_at: null, program: { organization_id: organizationId, ...ACTIVE_PROGRAM_WHERE, kind: PROGRAM_KINDS.LIGHTHOUSE } },
     select,
     orderBy: [{ start_date: 'desc' }, { created_at: 'desc' }]
   });
