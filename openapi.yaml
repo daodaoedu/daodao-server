@@ -63144,7 +63144,7 @@ paths:
                       location:
                         type: string
                         nullable: true
-                        description: 活動地點
+                        description: 活動地點；報名預覽固定為 null，加入後由學員頁取得
                       sessions:
                         type: array
                         items:
@@ -65342,7 +65342,10 @@ paths:
                         location:
                           type: string
                           nullable: true
-                          description: 活動地點
+                          description: 活動地點，僅已加入成員可讀取
+                        hasLocation:
+                            type: boolean
+                            description: 是否已設定活動地點
                         feeType:
                           type: string
                           enum:
@@ -65461,6 +65464,140 @@ paths:
                       nullable: true
                     description: Optional metadata about the response
                     examples: *ref_0
+                required:
+                  - success
+                  - data
+                  - timestamp
+                description: Standard success response format
+                examples:
+                  - success: true
+                    data:
+                      id: 123
+                      _id: 550e8400-e29b-41d4-a716-446655440000
+                      name: JavaScript 基礎教程
+                      description: 從零開始學習 JavaScript 程式設計
+                      status: published
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                  - success: true
+                    data:
+                      userId: 456
+                      username: john_doe
+                      email: john@example.com
+                      role: student
+                    timestamp: '2024-01-15T10:30:00.000Z'
+                    meta:
+                      cacheHit: true
+                      processingTime: 23.1
+  /api/v1/activities/index:
+    get:
+      tags:
+        - Activity
+      summary: 公開已發佈活動 ID（含已結束，供 sitemap 使用）
+      parameters:
+        - schema:
+            type: integer
+            minimum: 0
+            exclusiveMinimum: true
+            maximum: 2147483647
+            description: 前一頁最後一個活動 ID
+            example: 1000
+          required: false
+          description: 前一頁最後一個活動 ID
+          name: afterId
+          in: query
+      responses:
+        '200':
+          description: 活動 ID 分頁
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    enum:
+                      - true
+                    description: Indicates successful API response
+                  data:
+                    type: object
+                    properties:
+                      ids:
+                        type: array
+                        items:
+                          type: integer
+                          minimum: 0
+                          exclusiveMinimum: true
+                        description: 公開已發佈的活動 ID
+                        example:
+                          - 1
+                          - 2
+                      nextAfterId:
+                        type: integer
+                        nullable: true
+                        minimum: 0
+                        exclusiveMinimum: true
+                        description: 下一頁的 afterId，最後一頁為 null
+                        example: 1000
+                    required:
+                      - ids
+                      - nextAfterId
+                    description: The main response data
+                  timestamp:
+                    type: string
+                    format: date-time
+                    description: ISO 8601 timestamp of the response
+                  meta:
+                    type: object
+                    properties:
+                      searchQuery:
+                        type: string
+                        description: Search query used for filtering results
+                      searchTime:
+                        type: number
+                        minimum: 0
+                        description: Time taken to execute the search query in milliseconds
+                      filters:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Applied filters for the request
+                      categoryCounts:
+                        type: object
+                        additionalProperties:
+                          type: integer
+                          minimum: 0
+                        description: Count of items per category
+                      aggregateData:
+                        type: object
+                        additionalProperties:
+                          nullable: true
+                        description: Aggregated statistical data
+                      requestId:
+                        type: string
+                        description: Unique identifier for request tracking
+                      cacheHit:
+                        type: boolean
+                        description: Whether the response was served from cache
+                      processingTime:
+                        type: number
+                        minimum: 0
+                        description: Total processing time in milliseconds
+                    additionalProperties:
+                      nullable: true
+                    description: Optional metadata about the response
+                    examples:
+                      - searchQuery: JavaScript教程
+                        searchTime: 45
+                        cacheHit: false
+                        processingTime: 123.5
+                        requestId: req-123e4567-e89b-12d3-a456-426614174000
+                      - categoryCounts:
+                          前端開發: 25
+                          後端開發: 18
+                          資料科學: 12
+                        filters:
+                          difficulty: intermediate
+                          language: zh-TW
                 required:
                   - success
                   - data
@@ -65745,7 +65882,10 @@ paths:
                       location:
                         type: string
                         nullable: true
-                        description: 活動地點
+                        description: 活動地點，僅已加入成員可讀取
+                      hasLocation:
+                          type: boolean
+                          description: 是否已設定活動地點
                       feeType:
                         type: string
                         enum:

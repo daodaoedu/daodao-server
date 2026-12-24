@@ -19,6 +19,7 @@ const activitySelect = {
   join_paused: true,
   capacity: true,
   invite_message: true,
+  show_invite_message_on_signup: true,
   timezone: true,
   interaction_modes: true,
   fee_type: true,
@@ -56,6 +57,7 @@ type ActivityRow = {
   join_paused: boolean;
   capacity: number | null;
   invite_message: string | null;
+  show_invite_message_on_signup: boolean;
   timezone: string;
   interaction_modes: string[];
   fee_type: string;
@@ -225,6 +227,8 @@ const buildSummaries = async (rows: ActivityRow[], userId: number | null, now: D
   return rows.map(row => {
     const participantCount = countByCohort.get(row.id) ?? 0;
     const joinability = deriveJoinability(row, participantCount, now);
+    const isJoined = joinedSet.has(row.id);
+    const location = row.location?.trim() || null;
     return {
       id: row.id,
       displayName: row.display_name,
@@ -239,7 +243,8 @@ const buildSummaries = async (rows: ActivityRow[], userId: number | null, now: D
       capacity: row.capacity,
       participantCount,
       interactionModes: row.interaction_modes,
-      location: row.location,
+      location: isJoined ? location : null,
+      hasLocation: location !== null,
       feeType: row.fee_type,
       feeAmount: row.fee_amount,
       signupMethod: row.signup_method,
@@ -247,7 +252,7 @@ const buildSummaries = async (rows: ActivityRow[], userId: number | null, now: D
       runStatus: deriveRunStatus(row.start_date, row.end_date, now),
       canJoin: joinability.canJoin,
       unavailableReason: joinability.unavailableReason,
-      isJoined: joinedSet.has(row.id),
+      isJoined,
       joinToken: joinability.canJoin ? row.join_token : null
     };
   });
@@ -259,6 +264,20 @@ const publicActivityWhere = (mode?: string) => ({
   program: { kind: PROGRAM_KINDS.LIGHTHOUSE, archived_at: null, deleted_at: null, organization: { status: 'active' } },
   ...(mode ? { interaction_modes: { has: mode } } : {})
 });
+
+const INDEX_PAGE_SIZE = 1000;
+
+/** 依 ID 掃描所有可索引場次，包含超出探索頁上限的已結束活動。 */
+const listIndex = async (afterId: number | undefined): Promise<{ ids: number[]; nextAfterId: number | null }> => {
+  const rows = await prisma.cohorts.findMany({
+    where: { ...publicActivityWhere(), ...(afterId === undefined ? {} : { id: { gt: afterId } }) },
+    select: { id: true },
+    orderBy: { id: 'asc' },
+    take: INDEX_PAGE_SIZE + 1
+  });
+  const ids = rows.slice(0, INDEX_PAGE_SIZE).map(({ id }) => id);
+  return { ids, nextAfterId: rows.length > INDEX_PAGE_SIZE ? ids[ids.length - 1] : null };
+};
 
 /** 探索活動頁：兩段查詢（active + ended），含 meta */
 const list = async (userId: number | null, mode?: string, now = new Date()) => {
@@ -296,16 +315,16 @@ const getDetail = async (cohortId: number, userId: number | null, now = new Date
   });
   if (!row || !isPublicActivity(row as ActivityRow)) throw new NotFoundError('找不到活動');
   const [summary] = await buildSummaries([row as ActivityRow], userId, now);
-  const meetingUrl = row.meeting_url?.trim() || null;
+  const meetingUrl = summary.isJoined ? row.meeting_url?.trim() || null : null;
   return {
     ...summary,
     timezone: row.timezone ?? 'Asia/Taipei',
     sessions: mapSessions(row.cohort_sessions),
-    hasMeetingUrl: meetingUrl !== null,
-    meetingUrl: summary.isJoined ? meetingUrl : null,
+    hasMeetingUrl: Boolean(row.meeting_url?.trim()),
+    meetingUrl,
     externalSignupUrl: row.external_signup_url,
     organization: { name: row.program.organization.name, bio: row.program.organization.bio, externalLink: row.program.organization.external_link },
-    inviteMessage: row.invite_message
+    inviteMessage: summary.isJoined || row.show_invite_message_on_signup ? row.invite_message : null
   };
 };
 
@@ -435,4 +454,4 @@ const getHostPreview = async (targetUserId: number) => {
   };
 };
 
-export const activityService = { list, getDetail, getHostPreview };
+export const activityService = { list, listIndex, getDetail, getHostPreview };
