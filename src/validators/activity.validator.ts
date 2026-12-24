@@ -18,6 +18,17 @@ export const activityListQuerySchema = z.object({
   mode: z.enum(COHORT_INTERACTION_MODES).optional().openapi({ description: '依互動方式篩選', example: 'sync' })
 });
 
+export const activityIndexQuerySchema = z.object({
+  afterId: z.coerce.number().int().positive().max(2147483647).optional()
+    .openapi({ description: '前一頁最後一個活動 ID', example: 1000 })
+});
+
+export const activityIndexResponseSchema = z.object({
+  ids: z.array(z.number().int().positive()).openapi({ description: '公開已發佈的活動 ID', example: [1, 2] }),
+  nextAfterId: z.number().int().positive().nullable()
+    .openapi({ description: '下一頁的 afterId，最後一頁為 null', example: 1000 })
+});
+
 /** 依日期推導的活動運行狀態（cohorts.status 僅表示編輯狀態） */
 export const activityRunStatusSchema = z.enum(['upcoming', 'ongoing', 'ended']).openapi({
   description: '活動運行狀態：upcoming（未開始）、ongoing（進行中）、ended（已結束）'
@@ -45,7 +56,8 @@ export const activitySummarySchema = z.object({
   capacity: z.number().int().nullable().openapi({ description: '人數上限；null 表示不限' }),
   participantCount: z.number().int().nonnegative().openapi({ description: '已加入人數', example: 12 }),
   interactionModes: z.array(interactionModeSchema).openapi({ description: '互動方式' }),
-  location: z.string().nullable().openapi({ description: '活動地點' }),
+  location: z.string().nullable().openapi({ description: '活動地點，僅已加入成員可讀取' }),
+  hasLocation: z.boolean().optional().openapi({ description: '是否已設定活動地點' }),
   feeType: feeTypeSchema.openapi({ description: '收費類型' }),
   feeAmount: z.number().int().nullable().openapi({ description: '費用金額' }),
   signupMethod: signupMethodSchema.openapi({ description: '報名方式' }),

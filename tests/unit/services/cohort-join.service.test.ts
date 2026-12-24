@@ -35,6 +35,13 @@ describe('cohortJoinService', () => {
     expect(info.organization.name).toBe('島島');
   });
 
+  it('keeps the meeting address out of the signup preview', async () => {
+    prismaMock.cohorts.findUnique.mockResolvedValue({ ...cohort, location: 'Members-only venue' } as never);
+    prismaMock.cohort_enrollments.count.mockResolvedValue(0);
+    const info = await cohortJoinService.getJoinInfo(token, new Date('2026-08-30T12:00:00Z'));
+    expect(info).toMatchObject({ canJoin: true, location: null });
+  });
+
   it('blocks the public join link while joining is paused but still lets invited users in', async () => {
     prismaMock.cohorts.findUnique.mockResolvedValue({ ...cohort, join_paused: true } as never);
     prismaMock.cohort_enrollments.count.mockResolvedValue(0);

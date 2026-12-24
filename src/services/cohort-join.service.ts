@@ -112,7 +112,7 @@ const getJoinInfoForTarget = async (target: Awaited<ReturnType<typeof resolveJoi
     tagline: cohort.tagline,
     interactionModes: cohort.interaction_modes,
     timezone: cohort.timezone ?? 'Asia/Taipei',
-    location: cohort.location,
+    location: null,
     sessions: mapSessions(cohort.cohort_sessions),
     feeType: cohort.fee_type,
     feeAmount: cohort.fee_amount,
