@@ -23,7 +23,7 @@ export const cohortJoinInfoResponseSchema = z.object({
   tagline: z.string().nullable().openapi({ description: '一句話簡介' }),
   timezone: cohortTimezoneSchema,
   interactionModes: z.array(interactionModeSchema).openapi({ description: '互動方式' }),
-  location: z.string().nullable().openapi({ description: '活動地點' }),
+  location: z.string().nullable().openapi({ description: '活動地點；報名預覽固定為 null，加入後由學員頁取得' }),
   sessions: z.array(sessionSchema).openapi({ description: '聚會時段' }),
   feeType: feeTypeSchema,
   feeAmount: z.number().int().nullable().openapi({ description: '費用金額' }),

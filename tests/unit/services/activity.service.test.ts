@@ -22,6 +22,7 @@ const activityRow = (overrides: Record<string, unknown> = {}) => ({
   join_paused: false,
   capacity: null,
   invite_message: '歡迎加入',
+  show_invite_message_on_signup: true,
   interaction_modes: ['sync'],
   fee_type: 'free',
   fee_amount: null,
@@ -92,8 +93,9 @@ describe('activityService.list', () => {
   });
 
   it('只查公開、已發佈的燈塔期，未登入回傳 isJoined=false', async () => {
-    setupListMocks([activityRow()], [], 5);
+    setupListMocks([activityRow({ location: 'Members-only venue' })], [], 5);
     const { data } = await activityService.list(null, undefined, now);
+    expect(data[0]).toMatchObject({ location: null, hasLocation: true });
     expect(data[0]).toMatchObject({ id: 1, organizationName: '燈塔工作室', participantCount: 5, isJoined: false, canJoin: true, runStatus: 'upcoming' });
   });
 
@@ -107,6 +109,39 @@ describe('activityService.list', () => {
     setupListMocks([activityRow({ capacity: 3 })], [], 3);
     const { data } = await activityService.list(null, undefined, now);
     expect(data[0]).toMatchObject({ canJoin: false, unavailableReason: 'full', joinToken: null });
+  });
+});
+
+describe('public activity index', () => {
+  it('paginates across all eligible cohorts without the discovery date cutoff', async () => {
+    prismaMock.cohorts.findMany.mockResolvedValueOnce(
+      Array.from({ length: 1001 }, (_, index) => ({ id: index + 1 })) as never
+    ).mockResolvedValueOnce([{ id: 1001 }] as never);
+    const app = express();
+    app.use('/api/v1/activities', activityRoutes);
+    app.use(globalErrorHandler);
+
+    const first = await request(app).get('/api/v1/activities/index').expect(200);
+    expect(first.headers['cache-control']).toBe('no-store');
+    expect(first.body.data.ids).toHaveLength(1000);
+    expect(first.body.data.nextAfterId).toBe(1000);
+
+    const second = await request(app).get('/api/v1/activities/index?afterId=1000').expect(200);
+    expect(second.body.data).toEqual({ ids: [1001], nextAfterId: null });
+    expect(prismaMock.cohorts.findMany).toHaveBeenLastCalledWith({
+      where: {
+        id: { gt: 1000 },
+        status: 'published',
+        visibility: 'public',
+        program: { kind: 'lighthouse', archived_at: null, deleted_at: null, organization: { status: 'active' } }
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: 1001
+    });
+
+    await request(app).get('/api/v1/activities/index?afterId=2147483648').expect(400);
+    expect(prismaMock.cohorts.findMany).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -127,6 +162,12 @@ describe('activityService.getDetail', () => {
     setupDetailMocks(activityRow(), 2);
     const detail = await activityService.getDetail(1, null, now);
     expect(detail).toMatchObject({ organization: { name: '燈塔工作室', bio: null, externalLink: null }, inviteMessage: '歡迎加入', participantCount: 2 });
+  });
+
+  it('不向訪客回傳未公開的邀請文案', async () => {
+    setupDetailMocks(activityRow({ show_invite_message_on_signup: false }));
+    const detail = await activityService.getDetail(1, null, now);
+    expect(detail.inviteMessage).toBeNull();
   });
 
   it.each([
@@ -161,7 +202,8 @@ describe('activityService.getDetail', () => {
   it('透過 HTTP 只向目前已加入的成員回傳連結，且不快取回應', async () => {
     const meetingUrl = 'https://example.com/meeting';
     const members = new Set([42, 43]);
-    setupDetailMocks(activityRow({ meeting_url: meetingUrl }));
+    const location = 'Members-only venue';
+    setupDetailMocks(activityRow({ meeting_url: meetingUrl, location }));
     const app = express();
     app.use('/api/v1/activities', activityRoutes);
     app.use(globalErrorHandler);
@@ -181,9 +223,13 @@ describe('activityService.getDetail', () => {
       const isJoined = userId !== null && members.has(userId);
       const result = await readDetail(userId).expect(200).expect('Cache-Control', 'private, no-store');
       expect(result.body.data).toMatchObject({
-        isJoined, hasMeetingUrl: true, meetingUrl: isJoined ? meetingUrl : null
+        isJoined, hasMeetingUrl: true, meetingUrl: isJoined ? meetingUrl : null,
+        hasLocation: true, location: isJoined ? location : null
       });
-      if (!isJoined) expect(result.text).not.toContain(meetingUrl);
+      if (!isJoined) {
+        expect(result.text).not.toContain(meetingUrl);
+        expect(result.text).not.toContain(location);
+      }
     }
 
     members.delete(42);
@@ -192,6 +238,7 @@ describe('activityService.getDetail', () => {
       isJoined: false, hasMeetingUrl: true, meetingUrl: null
     });
     expect(formerMember.text).not.toContain(meetingUrl);
+    expect(formerMember.text).not.toContain(location);
   });
 
   it('沒有會議連結時回傳未設定', async () => {
