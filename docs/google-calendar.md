@@ -21,11 +21,11 @@
 
 [Google Calendar scopes](https://developers.google.com/workspace/calendar/api/auth) · [CalendarList](https://developers.google.com/workspace/calendar/api/v3/reference/calendarList) · [OAuth web client](https://developers.google.com/identity/protocols/oauth2/web-server)
 
-所有產品 API 以 /api/v1/me/google-calendar 為前綴。GET 取得狀態與可選日曆，POST /connect 要求 consent=true，GET /callback 結束後只導回設定頁並附成功或錯誤旗標。PATCH 一次變更 enabled 或 calendarId，POST /retry 重新排程，DELETE 刪除連結與待授權狀態。重新授權限相同 Google sub，改用其他帳戶需先解除連結。
+所有產品 API 以 /api/v1/me/google-calendar 為前綴。GET 取得狀態與可選日曆，POST /connect 要求 consent=true，GET /callback 結束後只導回設定頁並附成功或錯誤旗標。PATCH 一次變更 enabled 或 calendarId，POST /retry 重新排程，DELETE 解除連結（在帳戶鎖內）依序：以 refresh token 換 access token，刪除使用者 Google 日曆中尚未結束（含進行中）的島島活動，再向 Google 撤銷 refresh token（POST oauth2.googleapis.com/revoke，逾時 10 秒；invalid_token 視為已撤銷），最後刪除待授權狀態、連結與活動對應三張表。DELETE /api/v1/users/me 在刪除帳號的交易之前做同樣的活動刪除與撤銷，資料由 cascade 刪除。解密、換 token、刪活動或撤銷任一步失敗都只記錄使用者 ID、筆數與 HTTP 狀態碼（不記 token、email 或活動內容），不擋解除或刪除帳號。重新授權限相同 Google sub，改用其他帳戶需先解除連結。
 
 ## 同步與例外（FR-006～011、013）
 
-- 每 5 秒檢查到期工作，滿批完成時 100 毫秒後續取。初次連結、恢復、切換與手動重試立即到期。成功後 120 秒再比對。每帳戶使用 PostgreSQL transaction advisory lock，取得鎖後重讀資料。暫停不操作事件，解除連結保留既有事件及其對應，避免同帳戶重連時重複建立。
+- 每 5 秒檢查到期工作，滿批完成時 100 毫秒後續取。初次連結、恢復、切換與手動重試立即到期。成功後 120 秒再比對。每帳戶使用 PostgreSQL transaction advisory lock，取得鎖後重讀資料。暫停不操作事件。解除連結與刪除帳號沿用同步的安全刪除：只刪帶島島私有 marker 的活動，且以讀取時的 ETag 送 If-Match，使用者在讀取後修改（412）或 marker 不符的活動略過並記錄筆數；已結束的活動保留作為紀錄。刪除受單輪 60 秒上限約束，逾時的剩餘活動記為失敗。平台端對應隨後刪除，因此 Google 端刪除失敗或被略過的未結束活動，重新連結後會再建立一份。
 - 依已加入的有效課程、時區與明確起訖選出進行中及未來聚會。沒有獨立聚會名稱欄位，使用活動顯示名稱與第 N 次聚會。編輯表單沒有時段 ID，先保留日期、起訖及規律群組相同的列，總筆數不變且同群組剩餘筆數相等時，按剩餘順序比對。混合增刪與改期可能換 ID。
 - 先持久保存待建立 ID。若新增回應中斷，下次先查該 ID。所有新副本確認後才移除未結束的舊副本，舊日曆失權則保留對應並回報失敗。手動修改同步欄位會於下次比對更新。
 - 首次失敗後依序等待 15、30、60 秒，第四次失敗停止排程並顯示重試。授權失效直接進入 reauth，停止同步直到重新授權。單次請求上限 10 秒，單輪同步限時 180 秒。5 分鐘為驗收目標，仍需實測佇列等待與 Google 配額。

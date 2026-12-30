@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { google_calendar_events as Mapping } from '../../generated/prisma';
 import { prisma } from './database/prisma.service';
 import {
-  deleteEvent, getEvent, insertEvent, listCalendars, patchEvent,
+  deleteEvent, getEvent, GoogleCalendarError, insertEvent, listCalendars, patchEvent,
   type CalendarEvent, type RemoteEvent
 } from './google-calendar-client';
 
@@ -153,4 +153,47 @@ export async function reconcileCalendar(
     }
     await mappings.deleteMany({ where: { ...account, calendar_id: row.calendar_id, event_id: row.event_id, session_id: row.session_id } });
   }
+}
+
+export type RemovalSummary = { deleted: number; ended: number; skipped: number; failed: number; statuses: number[] };
+
+/** Unlink and account deletion remove Dao Dao copies that have not ended yet, so a later relink
+ * cannot duplicate them. Ended copies stay as history. The same marker and If-Match proof as
+ * reconciliation applies: an event lacking our marker or changed since the read (412) is skipped.
+ * Never throws; every Google failure is counted so the caller can still revoke and delete rows. */
+export async function removeUpcomingEvents(
+  accessToken: string, rows: Mapping[], deadline = Date.now() + 60_000
+): Promise<RemovalSummary> {
+  const summary: RemovalSummary = { deleted: 0, ended: 0, skipped: 0, failed: 0, statuses: [] };
+  const fail = (status: number): void => {
+    summary.failed++;
+    if (!summary.statuses.includes(status)) summary.statuses.push(status);
+  };
+  for (const row of rows) {
+    // A pending row may hold an extension that reached Google, so its remote end decides.
+    if (row.confirmed && row.ends_at.getTime() <= Date.now()) { summary.ended++; continue; }
+    if (Date.now() >= deadline) { fail(504); continue; }
+    let remote: RemoteEvent | null;
+    try {
+      remote = await readOwned(accessToken, row);
+    } catch (error) {
+      if (error instanceof GoogleCalendarError) fail(error.status);
+      else summary.skipped++;
+      continue;
+    }
+    if (!remote) continue;
+    const remoteEnd = Date.parse(remote.end?.dateTime ?? '');
+    const end = Number.isFinite(remoteEnd) ? remoteEnd : row.ends_at.getTime();
+    if (end <= Date.now()) { summary.ended++; continue; }
+    try {
+      await deleteEvent(accessToken, row.calendar_id, row.event_id, remote.etag);
+      summary.deleted++;
+    } catch (error) {
+      const status = error instanceof GoogleCalendarError ? error.status : 502;
+      if (status === 412) summary.skipped++;
+      else if (status === 404 || status === 410) continue;
+      else fail(status);
+    }
+  }
+  return summary;
 }

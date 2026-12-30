@@ -1,7 +1,7 @@
 import { resetEnvelopeEncryptionConfigForTests } from '../../config/envelope-encryption.config';
 import {
   authorizationUrl, decryptToken, deleteEvent, encryptToken, exchangeCode, getEvent, GoogleCalendarError,
-  insertEvent, listCalendars, patchEvent, refreshAccessToken
+  insertEvent, listCalendars, patchEvent, refreshAccessToken, revokeToken
 } from '../google-calendar-client';
 
 const list = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly';
@@ -160,4 +160,35 @@ test('tombstones are absent and stale writes are not silently accepted', async (
   await expect(getEvent('token', 'cal', '..')).rejects.toThrow();
   await expect(deleteEvent('token', 'cal', 'abcd1', '*')).rejects.toThrow();
   expect(network).toHaveBeenCalledTimes(3);
+});
+
+describe('revokeToken', () => {
+  test('posts the refresh token as a form body to Google revoke endpoint without following redirects', async () => {
+    network.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    await expect(revokeToken('refresh-secret')).resolves.toEqual({ ok: true });
+    const [url, init] = network.mock.calls[0];
+    expect(url).toBe('https://oauth2.googleapis.com/revoke');
+    expect(init).toMatchObject({
+      method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+    });
+    expect(Object.fromEntries(new URLSearchParams(String(init?.body)))).toEqual({ token: 'refresh-secret' });
+  });
+
+  test('treats an already revoked or expired token as nothing left to revoke', async () => {
+    network.mockResolvedValueOnce(Response.json({ error: 'invalid_token' }, { status: 400 }));
+    await expect(revokeToken('gone')).resolves.toEqual({ ok: true });
+  });
+
+  test.each([
+    [Response.json({ error: 'invalid_request' }, { status: 400 }), 400],
+    [new Response('busy', { status: 503 }), 503]
+  ])('reports other Google failures with status only', async (response, status) => {
+    network.mockResolvedValueOnce(response);
+    await expect(revokeToken('refresh-secret')).resolves.toEqual({ ok: false, status });
+  });
+
+  test('never throws on network failure or timeout', async () => {
+    network.mockRejectedValueOnce(new Error('socket hang up refresh-secret'));
+    await expect(revokeToken('refresh-secret')).resolves.toEqual({ ok: false, status: 502 });
+  });
 });

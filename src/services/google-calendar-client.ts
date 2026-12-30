@@ -5,6 +5,7 @@ import { decryptEnvelope, encryptEnvelope } from './envelope-encryption.service'
 
 const CALENDAR = 'https://www.googleapis.com/calendar/v3';
 const TOKEN = 'https://oauth2.googleapis.com/token';
+const REVOKE = 'https://oauth2.googleapis.com/revoke';
 const SCOPES = [
   'openid', 'email',
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
@@ -136,6 +137,25 @@ export async function exchangeCode(code: string, verifier: string): Promise<{
 /** Get a short-lived bearer for one sync or settings operation. */
 export async function refreshAccessToken(refreshToken: string): Promise<string> {
   return (await grant({ grant_type: 'refresh_token', refresh_token: refreshToken })).access_token;
+}
+
+export type RevokeResult = { ok: true } | { ok: false; status: number };
+
+/** Best effort: never throws, so local unlink or account deletion always completes.
+ * Google answers 400 invalid_token when the grant was already revoked or expired. */
+export async function revokeToken(token: string): Promise<RevokeResult> {
+  try {
+    const res = await fetch(REVOKE, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }).toString(), redirect: 'error', signal: AbortSignal.timeout(10_000)
+    });
+    if (res.ok) return { ok: true };
+    const payload: unknown = await res.json().catch(() => null);
+    if (res.status === 400 && z.object({ error: z.literal('invalid_token') }).safeParse(payload).success) return { ok: true };
+    return { ok: false, status: res.status };
+  } catch {
+    return { ok: false, status: 502 };
+  }
 }
 
 const calendarPage = z.object({

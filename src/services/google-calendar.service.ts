@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { Prisma, google_calendar_links as Link } from '../../generated/prisma';
+import type { Prisma, google_calendar_events as EventMapping, google_calendar_links as Link } from '../../generated/prisma';
 import { BadRequestError, ConflictError, ServiceUnavailableError } from '../middleware/error.middleware';
 import { prisma } from './database/prisma.service';
 import {
   authorizationUrl, decryptToken, encryptToken, exchangeCode, GoogleCalendarError,
-  listCalendars, refreshAccessToken
+  listCalendars, refreshAccessToken, revokeToken
 } from './google-calendar-client';
-import { reconcileCalendar } from './google-calendar-sync';
+import { loggerService } from './logging/logger.service';
+import { reconcileCalendar, removeUpcomingEvents } from './google-calendar-sync';
 
 type Tx = Prisma.TransactionClient;
 const hash = (state: string): string => createHash('sha256').update(state).digest('hex');
@@ -76,6 +77,34 @@ export function finishCalendar(userId: number, state: string, code?: string): Pr
 const access = (link: Link): Promise<string> => refreshAccessToken(decryptToken(`${link.user_id}:${link.subject}`, link.refresh_cipher));
 const revoked = (err: unknown): boolean => err instanceof GoogleCalendarError && err.reauth;
 
+/** Unlink and account deletion: remove Dao Dao copies that have not ended, then revoke the grant.
+ * Failures are logged (user id, counts and HTTP status only) and never block local deletion:
+ * an undecryptable or rejected token must not keep the user's data around. */
+export async function retireCalendarGrant(
+  link: Pick<Link, 'user_id' | 'subject' | 'refresh_cipher'>, events: EventMapping[]
+): Promise<void> {
+  const userId = link.user_id;
+  let token: string;
+  try {
+    token = decryptToken(`${userId}:${link.subject}`, link.refresh_cipher);
+  } catch {
+    loggerService.warn('Google Calendar token decrypt failed, skipping event cleanup and revoke', { userId });
+    return;
+  }
+  if (events.length > 0) {
+    try {
+      const { statuses, ...counts } = await removeUpcomingEvents(await refreshAccessToken(token), events);
+      const log = counts.failed > 0 ? loggerService.warn : loggerService.info;
+      log.call(loggerService, 'Google Calendar upcoming events cleanup', { userId, ...counts, statuses });
+    } catch (err) {
+      const status = err instanceof GoogleCalendarError ? err.status : 502;
+      loggerService.warn('Google Calendar access token refresh failed, skipping event cleanup', { userId, status });
+    }
+  }
+  const result = await revokeToken(token);
+  if (!result.ok) loggerService.warn('Google Calendar token revoke failed', { userId, status: result.status });
+}
+
 /** A failed list request never implies that the configured destination is writable. */
 export function readCalendar(userId: number) {
   return serialized(userId, async tx => {
@@ -103,8 +132,12 @@ export async function changeCalendar(userId: number, change: { enabled: boolean 
   const success = await serialized(userId, async tx => {
     const where = { user_id: userId };
     if (change === 'unlink') {
+      // Upcoming Dao Dao copies are removed so a relink cannot duplicate them; ended ones stay.
+      const current = await tx.google_calendar_links.findUnique({ where });
+      if (current) await retireCalendarGrant(current, await tx.google_calendar_events.findMany({ where }));
       await tx.google_calendar_oauth.deleteMany({ where });
       await tx.google_calendar_links.deleteMany({ where });
+      await tx.google_calendar_events.deleteMany({ where });
       return true;
     }
     const link = await tx.google_calendar_links.findUnique({ where });
