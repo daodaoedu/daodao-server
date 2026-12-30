@@ -4,8 +4,9 @@ import { BadRequestError, ConflictError, ServiceUnavailableError } from '../midd
 import { prisma } from './database/prisma.service';
 import {
   authorizationUrl, decryptToken, encryptToken, exchangeCode, GoogleCalendarError,
-  listCalendars, refreshAccessToken
+  listCalendars, refreshAccessToken, revokeToken
 } from './google-calendar-client';
+import { loggerService } from './logging/logger.service';
 import { reconcileCalendar } from './google-calendar-sync';
 
 type Tx = Prisma.TransactionClient;
@@ -76,6 +77,20 @@ export function finishCalendar(userId: number, state: string, code?: string): Pr
 const access = (link: Link): Promise<string> => refreshAccessToken(decryptToken(`${link.user_id}:${link.subject}`, link.refresh_cipher));
 const revoked = (err: unknown): boolean => err instanceof GoogleCalendarError && err.reauth;
 
+/** Revoke the stored Google grant. Failures are logged (user id and status only) and never block
+ * local deletion: an undecryptable or rejected token must not keep the user's data around. */
+export async function revokeCalendarGrant(link: Pick<Link, 'user_id' | 'subject' | 'refresh_cipher'>): Promise<void> {
+  let token: string;
+  try {
+    token = decryptToken(`${link.user_id}:${link.subject}`, link.refresh_cipher);
+  } catch {
+    loggerService.warn('Google Calendar token decrypt failed, skipping revoke', { userId: link.user_id });
+    return;
+  }
+  const result = await revokeToken(token);
+  if (!result.ok) loggerService.warn('Google Calendar token revoke failed', { userId: link.user_id, status: result.status });
+}
+
 /** A failed list request never implies that the configured destination is writable. */
 export function readCalendar(userId: number) {
   return serialized(userId, async tx => {
@@ -103,8 +118,12 @@ export async function changeCalendar(userId: number, change: { enabled: boolean 
   const success = await serialized(userId, async tx => {
     const where = { user_id: userId };
     if (change === 'unlink') {
+      // Events already written to the user's Google Calendar are kept; only our records go.
+      const current = await tx.google_calendar_links.findUnique({ where });
+      if (current) await revokeCalendarGrant(current);
       await tx.google_calendar_oauth.deleteMany({ where });
       await tx.google_calendar_links.deleteMany({ where });
+      await tx.google_calendar_events.deleteMany({ where });
       return true;
     }
     const link = await tx.google_calendar_links.findUnique({ where });
