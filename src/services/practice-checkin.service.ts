@@ -669,68 +669,9 @@ export async function recordCheckInView(practiceId: number, checkInId: number, u
  * 計算連續簽到天數
  */
 export async function calculateStreak(practiceId: number, userId: number, currentDate: Date): Promise<{ newStreak: number; isNewRecord: boolean }> {
-  try {
-    // 取得最近的簽到記錄
-    const recentCheckIns = await prismaClient.practice_checkins.findMany({
-      where: {
-        practice_id: practiceId,
-        user_id: userId,
-        checkin_date: {
-          lt: currentDate
-        }
-      },
-      orderBy: { checkin_date: 'desc' },
-      take: 30 // 取最近30天的記錄來計算連續性
-    });
-
-    if (recentCheckIns.length === 0) {
-      return { newStreak: 1, isNewRecord: true };
-    }
-
-    let streak = 1; // 包含今天
-
-    // 統一使用 UTC 日期字串比較，避免時區問題
-    const toUTCDateStr = (date: Date): string => date.toISOString().split('T')[0];
-
-    const yesterday = new Date(currentDate);
-    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-
-    // 檢查是否與昨天連續
-    const yesterdayStr = toUTCDateStr(yesterday);
-    const yesterdayCheckIn = recentCheckIns.find(checkIn =>
-      toUTCDateStr(checkIn.checkin_date) === yesterdayStr
-    );
-
-    if (yesterdayCheckIn) {
-      // 從昨天開始往前計算連續天數
-      const checkDate = new Date(yesterday);
-
-      for (const checkIn of recentCheckIns) {
-        if (toUTCDateStr(checkIn.checkin_date) === toUTCDateStr(checkDate)) {
-          streak++;
-          checkDate.setUTCDate(checkDate.getUTCDate() - 1);
-        } else {
-          break;
-        }
-      }
-    }
-
-    // Note: max_streak field doesn't exist in schema
-    // Would need to calculate historical max from check-ins
-    const isNewRecord = false; // Cannot determine without max_streak field
-
-    return { newStreak: streak, isNewRecord };
-
-  } catch (error) {
-    loggerService.error('Failed to calculate streak', { practiceId, userId, error });
-    return { newStreak: 1, isNewRecord: false };
-  }
+  return calculateStreakInTransaction(prismaClient, practiceId, userId, currentDate);
 }
 
-/**
- * 計算連續簽到天數（Transaction 版本）
- * 用於在 transaction 內計算連續天數
- */
 async function calculateStreakInTransaction(
   tx: Prisma.TransactionClient,
   practiceId: number,
@@ -747,39 +688,21 @@ async function calculateStreakInTransaction(
         }
       },
       orderBy: { checkin_date: 'desc' },
-      take: 30
+      select: { checkin_date: true },
+      distinct: ['checkin_date']
     });
 
-    if (recentCheckIns.length === 0) {
-      return { newStreak: 1, isNewRecord: true };
-    }
-
+    // currentDate is a confirmed check-in day, even when reading stats before today's check-in.
     let streak = 1;
-    const toUTCDateStr = (date: Date): string => date.toISOString().split('T')[0];
-
-    const yesterday = new Date(currentDate);
-    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-
-    const yesterdayStr = toUTCDateStr(yesterday);
-    const yesterdayCheckIn = recentCheckIns.find(checkIn =>
-      toUTCDateStr(checkIn.checkin_date) === yesterdayStr
-    );
-
-    if (yesterdayCheckIn) {
-      const checkDate = new Date(yesterday);
-      for (const checkIn of recentCheckIns) {
-        if (toUTCDateStr(checkIn.checkin_date) === toUTCDateStr(checkDate)) {
-          streak++;
-          checkDate.setUTCDate(checkDate.getUTCDate() - 1);
-        } else {
-          break;
-        }
-      }
+    const expected = new Date(currentDate);
+    for (const checkIn of recentCheckIns) {
+      expected.setUTCDate(expected.getUTCDate() - 1);
+      if (day(checkIn.checkin_date) !== day(expected)) break;
+      streak++;
     }
-
-    return { newStreak: streak, isNewRecord: false };
+    return { newStreak: streak, isNewRecord: recentCheckIns.length === 0 };
   } catch (error) {
-    loggerService.error('Failed to calculate streak in transaction', { practiceId, userId, error });
+    loggerService.error('Failed to calculate streak', { practiceId, userId, error });
     return { newStreak: 1, isNewRecord: false };
   }
 }
@@ -847,11 +770,16 @@ export async function getCheckInStats(practiceId: number, userId: number): Promi
 
     // Calculate current streak from check-ins
     const today = taipeiToday();
-    const streakInfo = await calculateStreak(practiceId, userId, today);
+    const latest = checkInStats._max.checkin_date;
+    const yesterday = new Date(today);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const currentStreak = latest && latest >= yesterday && latest <= today
+      ? (await calculateStreak(practiceId, userId, latest)).newStreak
+      : 0;
 
     return {
       totalCheckIns: checkInStats._count.id,
-      currentStreak: streakInfo.newStreak, // Calculated from check-ins
+      currentStreak,
       maxStreak: 0, // Field doesn't exist in DB - would need historical calculation
       lastCheckinAt: checkInStats._max.checkin_date?.toISOString()
     };

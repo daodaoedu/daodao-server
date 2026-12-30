@@ -53,6 +53,29 @@ describe('Taipei check-in calendar (#556)', () => {
     expect(result.data.checkinDate).toBe(expected);
   });
 
+  it('counts only actual check-in days before and after the first morning check-in', async () => {
+    const p = await practice();
+    jest.setSystemTime(new Date('2026-11-23T23:30:00Z'));
+    await prisma.practice_checkins.create({ data: {
+      practice_id: p.id, user_id: userId, image_urls: [], checkin_date: new Date('2026-11-23')
+    } });
+    expect(await getCheckInStats(p.id, userId)).toMatchObject({ totalCheckIns: 1, currentStreak: 1 });
+    await createCheckIn(p.id, { note: '早上閱讀' }, userId);
+    expect(await getCheckInStats(p.id, userId)).toMatchObject({ totalCheckIns: 2, currentStreak: 2 });
+    jest.setSystemTime(new Date('2026-11-25T16:00:00Z'));
+    expect((await getCheckInStats(p.id, userId)).currentStreak).toBe(0);
+  });
+
+  it('counts each day once even with multiple entries yesterday', async () => {
+    const p = await practice();
+    jest.setSystemTime(new Date('2026-11-24T23:30:00Z'));
+    await prisma.practice_checkins.createMany({ data: ['2026-11-23', '2026-11-24', '2026-11-24'].map(date => ({
+      practice_id: p.id, user_id: userId, image_urls: [], checkin_date: new Date(date)
+    })) });
+    await createCheckIn(p.id, { note: '第三天' }, userId);
+    expect((await getCheckInStats(p.id, userId)).currentStreak).toBe(3);
+  });
+
   it('keeps yesterday in the streak after Taiwan midnight', async () => {
     const p = await practice();
     await prisma.practice_checkins.createMany({ data: ['2026-11-23', '2026-11-24'].map(date => ({

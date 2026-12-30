@@ -916,7 +916,7 @@ describe('Practice CheckIn Service', () => {
 
       expect(result).toMatchObject({
         totalCheckIns: 0,
-        currentStreak: expect.any(Number),
+        currentStreak: 0,
         maxStreak: 0,
         lastCheckinAt: undefined
       });
