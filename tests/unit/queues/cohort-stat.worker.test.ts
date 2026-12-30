@@ -4,7 +4,7 @@ const upsertCohortSnapshot = jest.fn().mockResolvedValue({ id: 1 });
 const sendWeeklyCohortDigests = jest.fn().mockResolvedValue(3);
 const sendCohortFeedbackSurveys = jest.fn().mockResolvedValue(2);
 jest.mock('@/services/cohort-stat.service', () => ({
-  startOfWeekUtc: (now: Date): Date => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())); const offset = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - offset); return d; },
+  ...jest.requireActual('@/services/cohort-stat.service'),
   upsertCohortSnapshot: (...args: unknown[]): unknown => upsertCohortSnapshot(...args)
 }));
 jest.mock('@/services/cohort-weekly-digest.service', () => ({
@@ -18,8 +18,8 @@ import { registerCohortStatJobs } from '@/queues/cohort-stat.queue';
 
 describe('cohort weekly snapshot worker', () => {
   afterEach(() => jest.useRealTimers());
-  it('creates one weekly snapshot for every published cohort', async () => {
-    jest.useFakeTimers().setSystemTime(new Date('2026-07-20T00:10:00Z'));
+  it.each(['2026-07-19T16:10:00Z', '2026-07-20T00:10:00Z'])('creates the last full Taiwan week for each published cohort at %s', async now => {
+    jest.useFakeTimers().setSystemTime(new Date(now));
     prismaMock.cohorts.findMany.mockResolvedValue([{ id: 8 }, { id: 9 }] as never);
     await expect(processCohortStatJob({ data: { kind: 'weekly' } } as never)).resolves.toBe(2);
     expect(upsertCohortSnapshot).toHaveBeenCalledTimes(2);

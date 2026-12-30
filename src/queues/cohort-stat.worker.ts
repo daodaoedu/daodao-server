@@ -1,4 +1,5 @@
 import { Job, Worker } from 'bullmq';
+import { taipeiToday } from '../utils/date-utils';
 import { prisma } from '../services/database/prisma.service';
 import { startOfWeekUtc, upsertCohortSnapshot } from '../services/cohort-stat.service';
 import { sendWeeklyCohortDigests } from '../services/cohort-weekly-digest.service';
@@ -10,8 +11,7 @@ export const processCohortStatJob = async (job: Job<CohortStatJobData>): Promise
   if (job.data.kind === 'digest') return sendWeeklyCohortDigests();
   if (job.data.kind === 'feedback') return sendCohortFeedbackSurveys();
   if (job.data.kind === 'final') {
-    const taipei = new Date(Date.now() + 8 * 60 * 60 * 1000);
-    const today = new Date(Date.UTC(taipei.getUTCFullYear(), taipei.getUTCMonth(), taipei.getUTCDate()));
+    const today = taipeiToday();
     const cohorts = await prisma.cohorts.findMany({
       where: {
         end_date: { lte: today },

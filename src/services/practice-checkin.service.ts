@@ -8,7 +8,7 @@
 import { Prisma } from '../../generated/prisma';
 import { recordCohortParticipation } from './cohort-activation-evidence.service';
 import { prisma } from './database/prisma.service';
-import { today as taipeiToday } from './cohort-run-state';
+import { day } from './cohort-run-state';
 import { isCoachResourceLockActive } from '../utils/coach-resource-lock';
 import { assertLighthouseCheckinAllowed, canReadPrivateLighthousePractice, canReadLighthouseDraftPractice, isLighthouseCohort } from './cohort-acl.service';
 import { loggerService } from './logging/logger.service';
@@ -47,7 +47,7 @@ import {
 import { enqueuePracticeEmail } from '../queues';
 import { setEntityTags } from './tag.service';
 import { recordView as trackView } from './view-tracking.service';
-import { MS_PER_DAY, inclusiveEndDate } from '../utils/date-utils';
+import { MS_PER_DAY, inclusiveEndDate, taipeiToday } from '../utils/date-utils';
 import { assertChallengeCheckinAllowed, isChallengeCohort } from './challenge-acl.service';
 import { notificationEventService } from './notification-event.service';
 import { NOTIFICATION_TYPES } from '../constants/notification-type';
@@ -99,14 +99,13 @@ export async function createCheckIn(
       throw new ConflictError('此實踐狀態不允許打卡');
     }
 
-    // 用於日期位移與 checkin_date（UTC 零點）
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    // 打卡、開始日限制及首次位移共用同一個台北日曆日。
+    const today = taipeiToday();
 
     // 共同挑戰為固定時段：開始日前不可打卡，也不做提早打卡的日期位移
     assertChallengeCheckinAllowed(await isChallengeCohort(practice.cohort_id), practice.start_date, today);
     // 燈塔場次實踐的期間由場次設定：開始日前不可打卡，也不位移開始日（daodao#544）
-    assertLighthouseCheckinAllowed(isCoachResourceLockActive(practice) && await isLighthouseCohort(practice.cohort_id), practice.start_date, taipeiToday());
+    assertLighthouseCheckinAllowed(isCoachResourceLockActive(practice) && await isLighthouseCohort(practice.cohort_id), practice.start_date, day(today));
 
     // 取得實踐配置用於進度計算（duration_days 為 null 時改用起訖日天數，見 resolveProgressDurationDays）
     const durationDays = resolveProgressDurationDays(practice, 14);
@@ -670,68 +669,9 @@ export async function recordCheckInView(practiceId: number, checkInId: number, u
  * 計算連續簽到天數
  */
 export async function calculateStreak(practiceId: number, userId: number, currentDate: Date): Promise<{ newStreak: number; isNewRecord: boolean }> {
-  try {
-    // 取得最近的簽到記錄
-    const recentCheckIns = await prismaClient.practice_checkins.findMany({
-      where: {
-        practice_id: practiceId,
-        user_id: userId,
-        checkin_date: {
-          lt: currentDate
-        }
-      },
-      orderBy: { checkin_date: 'desc' },
-      take: 30 // 取最近30天的記錄來計算連續性
-    });
-
-    if (recentCheckIns.length === 0) {
-      return { newStreak: 1, isNewRecord: true };
-    }
-
-    let streak = 1; // 包含今天
-
-    // 統一使用 UTC 日期字串比較，避免時區問題
-    const toUTCDateStr = (date: Date): string => date.toISOString().split('T')[0];
-
-    const yesterday = new Date(currentDate);
-    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-
-    // 檢查是否與昨天連續
-    const yesterdayStr = toUTCDateStr(yesterday);
-    const yesterdayCheckIn = recentCheckIns.find(checkIn =>
-      toUTCDateStr(checkIn.checkin_date) === yesterdayStr
-    );
-
-    if (yesterdayCheckIn) {
-      // 從昨天開始往前計算連續天數
-      const checkDate = new Date(yesterday);
-
-      for (const checkIn of recentCheckIns) {
-        if (toUTCDateStr(checkIn.checkin_date) === toUTCDateStr(checkDate)) {
-          streak++;
-          checkDate.setUTCDate(checkDate.getUTCDate() - 1);
-        } else {
-          break;
-        }
-      }
-    }
-
-    // Note: max_streak field doesn't exist in schema
-    // Would need to calculate historical max from check-ins
-    const isNewRecord = false; // Cannot determine without max_streak field
-
-    return { newStreak: streak, isNewRecord };
-
-  } catch (error) {
-    loggerService.error('Failed to calculate streak', { practiceId, userId, error });
-    return { newStreak: 1, isNewRecord: false };
-  }
+  return calculateStreakInTransaction(prismaClient, practiceId, userId, currentDate);
 }
 
-/**
- * 計算連續簽到天數（Transaction 版本）
- * 用於在 transaction 內計算連續天數
- */
 async function calculateStreakInTransaction(
   tx: Prisma.TransactionClient,
   practiceId: number,
@@ -748,39 +688,21 @@ async function calculateStreakInTransaction(
         }
       },
       orderBy: { checkin_date: 'desc' },
-      take: 30
+      select: { checkin_date: true },
+      distinct: ['checkin_date']
     });
 
-    if (recentCheckIns.length === 0) {
-      return { newStreak: 1, isNewRecord: true };
-    }
-
+    // currentDate is a confirmed check-in day, even when reading stats before today's check-in.
     let streak = 1;
-    const toUTCDateStr = (date: Date): string => date.toISOString().split('T')[0];
-
-    const yesterday = new Date(currentDate);
-    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-
-    const yesterdayStr = toUTCDateStr(yesterday);
-    const yesterdayCheckIn = recentCheckIns.find(checkIn =>
-      toUTCDateStr(checkIn.checkin_date) === yesterdayStr
-    );
-
-    if (yesterdayCheckIn) {
-      const checkDate = new Date(yesterday);
-      for (const checkIn of recentCheckIns) {
-        if (toUTCDateStr(checkIn.checkin_date) === toUTCDateStr(checkDate)) {
-          streak++;
-          checkDate.setUTCDate(checkDate.getUTCDate() - 1);
-        } else {
-          break;
-        }
-      }
+    const expected = new Date(currentDate);
+    for (const checkIn of recentCheckIns) {
+      expected.setUTCDate(expected.getUTCDate() - 1);
+      if (day(checkIn.checkin_date) !== day(expected)) break;
+      streak++;
     }
-
-    return { newStreak: streak, isNewRecord: false };
+    return { newStreak: streak, isNewRecord: recentCheckIns.length === 0 };
   } catch (error) {
-    loggerService.error('Failed to calculate streak in transaction', { practiceId, userId, error });
+    loggerService.error('Failed to calculate streak', { practiceId, userId, error });
     return { newStreak: 1, isNewRecord: false };
   }
 }
@@ -847,13 +769,17 @@ export async function getCheckInStats(practiceId: number, userId: number): Promi
     });
 
     // Calculate current streak from check-ins
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
-    const streakInfo = await calculateStreak(practiceId, userId, today);
+    const today = taipeiToday();
+    const latest = checkInStats._max.checkin_date;
+    const yesterday = new Date(today);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const currentStreak = latest && latest >= yesterday && latest <= today
+      ? (await calculateStreak(practiceId, userId, latest)).newStreak
+      : 0;
 
     return {
       totalCheckIns: checkInStats._count.id,
-      currentStreak: streakInfo.newStreak, // Calculated from check-ins
+      currentStreak,
       maxStreak: 0, // Field doesn't exist in DB - would need historical calculation
       lastCheckinAt: checkInStats._max.checkin_date?.toISOString()
     };
@@ -873,8 +799,9 @@ export async function getMonthlyCheckInCalendar(practiceId: number, userId: numb
   streakDays: Array<{ date: string; streakDay: number }>;
 }> {
   try {
-    const startDate = new Date(year, month - 1, 1);
-    const endDate = new Date(year, month, 0, 23, 59, 59);
+    // PostgreSQL DATE uses calendar days, independent of the process timezone.
+    const startDate = new Date(Date.UTC(year, month - 1, 1));
+    const nextMonth = new Date(Date.UTC(year, month, 1));
 
     const checkIns = await prismaClient.practice_checkins.findMany({
       where: {
@@ -882,7 +809,7 @@ export async function getMonthlyCheckInCalendar(practiceId: number, userId: numb
         user_id: userId,
         checkin_date: {
           gte: startDate,
-          lte: endDate
+          lt: nextMonth
         }
       },
       select: {

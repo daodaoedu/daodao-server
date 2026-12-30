@@ -358,6 +358,28 @@ describe('NotificationWeeklyWorker', () => {
       });
     });
 
+    it('用台北日曆日篩選打卡，時間戳記仍使用實際的台北週一零時', async () => {
+      jest.useFakeTimers({ now: new Date('2026-11-29T12:00:00Z') });
+      try {
+        prismaMock.notification_events.findMany.mockResolvedValue([makeWeeklyEvent('Reaction')] as never);
+        prismaMock.notification_preferences.findMany.mockResolvedValue([]);
+        prismaMock.users.findUnique.mockResolvedValue(makeRecipient() as never);
+        prismaMock.practices.findMany.mockResolvedValue([]);
+        await capturedProcessor!(makeJob());
+        const dates = { gte: new Date('2026-11-23'), lte: new Date('2026-11-29') };
+        const times = { gte: new Date('2026-11-22T16:00:00Z'), lte: new Date('2026-11-29T15:59:59.999Z') };
+        expect(prismaMock.practices.findMany).toHaveBeenCalledWith(expect.objectContaining({
+          where: expect.objectContaining({ OR: expect.arrayContaining([
+            { status: 'completed', updated_at: times },
+            { status: 'active', practice_checkins: { some: { checkin_date: dates } } },
+          ]) }),
+          select: expect.objectContaining({ practice_checkins: expect.objectContaining({ where: { checkin_date: dates } }) }),
+        }));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('weeklyData 包含 recipientName、weekStart、weekEnd', async () => {
       const { generateWeeklyDigestHtml } = require('@/services/email/notification-weekly-template');
 

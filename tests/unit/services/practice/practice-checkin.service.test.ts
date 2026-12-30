@@ -173,6 +173,7 @@ describe('Practice CheckIn Service', () => {
   });
 
   describe('createCheckIn', () => {
+    afterEach(() => { jest.useRealTimers(); });
     it('should create first check-in successfully with progress 50% and status active', async () => {
       // Arrange: Setup test data and mocks
       const testPractice = createTestPractice({ status: 'not_started' });
@@ -224,8 +225,8 @@ describe('Practice CheckIn Service', () => {
 
     // daodao#277：提早打卡位移後，結束日 = 今天 + 天數 − 1（與範本庫、梯次指派同一規則）
     it('shifts end_date to today + durationDays - 1 on early first check-in', async () => {
-      const today = new Date();
-      today.setUTCHours(0, 0, 0, 0);
+      jest.useFakeTimers({ now: new Date('2026-11-23T23:30:00Z') });
+      const today = new Date('2026-11-24T00:00:00Z');
       const start = new Date(today.getTime() + 3 * 86_400_000);
       const testPractice = createTestPractice({
         status: 'not_started',
@@ -915,7 +916,7 @@ describe('Practice CheckIn Service', () => {
 
       expect(result).toMatchObject({
         totalCheckIns: 0,
-        currentStreak: expect.any(Number),
+        currentStreak: 0,
         maxStreak: 0,
         lastCheckinAt: undefined
       });
@@ -965,8 +966,8 @@ describe('Practice CheckIn Service', () => {
           practice_id: 1,
           user_id: 1,
           checkin_date: {
-            gte: new Date(2024, 1, 1), // Feb 1, 2024
-            lte: new Date(2024, 2, 0, 23, 59, 59) // Last day of Feb 2024
+            gte: new Date('2024-02-01'),
+            lt: new Date('2024-03-01')
           }
         },
         select: {
