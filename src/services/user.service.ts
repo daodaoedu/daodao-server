@@ -8,7 +8,7 @@ import { prisma } from './database/prisma.service';
 import { recordBlogRegistrationSource, prepareBlogRegistrationSource } from './blog-registration-source.service';
 import { anonymizeCohortEnrollments } from './cohort-anonymization.service';
 import { anonymizeCohortResourceAuthors } from './cohort-resource-author-anonymization.service';
-import { revokeCalendarGrant } from './google-calendar.service';
+import { retireCalendarGrant } from './google-calendar.service';
 import { jwtService } from './jwt.service';
 import { sessionValidityService } from './auth/session-validity.service';
 import { buildEmailVerificationLink, generateEmailVerificationToken } from './email-verification-token.service';
@@ -1552,12 +1552,15 @@ const updateUserWithAvatar = async (
  * 主要用途：讓 PM/設計師可以重複測試註冊流程
  */
 const deleteMe = async (externalId: string): Promise<ApiSuccessResponse<{ message: string }>> => {
-  // 先撤銷 Google 日曆授權（網路呼叫不放進交易）；失敗只記錄，不擋刪除。對應資料由 cascade 刪除。
+  // 先刪除尚未結束的島島日曆活動、再撤銷 Google 授權（網路呼叫不放進交易）；失敗只記錄，不擋刪除。對應資料由 cascade 刪除。
   const calendarLink = await prisma.google_calendar_links.findFirst({
     where: { users: { external_id: externalId } },
     select: { user_id: true, subject: true, refresh_cipher: true }
   });
-  if (calendarLink) await revokeCalendarGrant(calendarLink);
+  if (calendarLink) {
+    const events = await prisma.google_calendar_events.findMany({ where: { user_id: calendarLink.user_id } });
+    await retireCalendarGrant(calendarLink, events);
+  }
 
   const deletedUserId = await prisma.$transaction(async (tx) => {
     const user = await tx.users.findUnique({
