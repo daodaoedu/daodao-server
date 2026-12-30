@@ -1,7 +1,7 @@
 // #556: run via test:local with jest.pg.config.js, once per process timezone.
 import { randomUUID } from 'node:crypto';
 import { prisma } from '../database/prisma.service';
-import { createCheckIn, getCheckInStats } from '../practice-checkin.service';
+import { createCheckIn, getCheckInStats, getMonthlyCheckInCalendar } from '../practice-checkin.service';
 import { computeCohortMetrics } from '../cohort-stat.service';
 
 jest.mock('@/queues', () => ({ enqueuePracticeEmail: jest.fn().mockResolvedValue(undefined) }));
@@ -38,6 +38,17 @@ describe('Taipei check-in calendar (#556)', () => {
     user_id: userId, cohort_id: cohort, title: '凌晨閱讀', status: 'active', privacy_status: 'private',
     practice_time_periods: [], duration_days: 14, start_date: new Date('2026-11-23'), end_date: new Date('2026-12-06')
   } });
+
+  it('returns each Taipei check-in only within its calendar month', async () => {
+    const p = await practice();
+    for (const time of ['2026-11-30T15:59:59Z', '2026-11-30T16:00:00Z']) {
+      jest.setSystemTime(new Date(time));
+      await createCheckIn(p.id, { note: '跨月閱讀' }, userId);
+    }
+    expect((await getMonthlyCheckInCalendar(p.id, userId, 2026, 11)).checkInDates).toEqual(['2026-11-30']);
+    expect((await getMonthlyCheckInCalendar(p.id, userId, 2026, 12)).checkInDates).toEqual(['2026-12-01']);
+    expect((await getCheckInStats(p.id, userId)).currentStreak).toBe(2);
+  });
 
   it.each([
     ['2026-11-23T15:59:59Z', '2026-11-23'],

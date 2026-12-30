@@ -799,8 +799,9 @@ export async function getMonthlyCheckInCalendar(practiceId: number, userId: numb
   streakDays: Array<{ date: string; streakDay: number }>;
 }> {
   try {
-    const startDate = new Date(year, month - 1, 1);
-    const endDate = new Date(year, month, 0, 23, 59, 59);
+    // PostgreSQL DATE uses calendar days, independent of the process timezone.
+    const startDate = new Date(Date.UTC(year, month - 1, 1));
+    const nextMonth = new Date(Date.UTC(year, month, 1));
 
     const checkIns = await prismaClient.practice_checkins.findMany({
       where: {
@@ -808,7 +809,7 @@ export async function getMonthlyCheckInCalendar(practiceId: number, userId: numb
         user_id: userId,
         checkin_date: {
           gte: startDate,
-          lte: endDate
+          lt: nextMonth
         }
       },
       select: {

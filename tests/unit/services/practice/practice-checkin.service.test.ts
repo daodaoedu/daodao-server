@@ -966,8 +966,8 @@ describe('Practice CheckIn Service', () => {
           practice_id: 1,
           user_id: 1,
           checkin_date: {
-            gte: new Date(2024, 1, 1), // Feb 1, 2024
-            lte: new Date(2024, 2, 0, 23, 59, 59) // Last day of Feb 2024
+            gte: new Date('2024-02-01'),
+            lt: new Date('2024-03-01')
           }
         },
         select: {
