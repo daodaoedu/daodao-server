@@ -250,7 +250,7 @@ jobs:
         run: pnpm run types:generate
 
       # ===== 品質檢查 =====
-      # 依序執行檢查，避免三個 Node.js 程序同時競爭記憶體：
+      # 平行執行三項檢查。型別檢查會超過部分 runner 的 2 GiB 堆積上限，僅為它提高上限。
       # 1. typecheck：TypeScript 類型檢查
       # 2. lint：ESLint 代碼品質和風格檢查
       # 3. test：Jest 單元測試執行
@@ -265,7 +265,7 @@ jobs:
       - name: Run checks in parallel
         shell: bash
         run: |
-          pnpm run typecheck &
+          NODE_OPTIONS="--max-old-space-size=4096" pnpm run typecheck &
           typecheck_pid=$!
           pnpm run lint &
           lint_pid=$!

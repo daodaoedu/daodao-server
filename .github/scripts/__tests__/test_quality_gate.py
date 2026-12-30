@@ -59,5 +59,31 @@ class QualityGateTests(unittest.TestCase):
                     self.assertCountEqual(log.read_text().splitlines(), ["typecheck", "lint", "test"])
 
 
+    def test_only_typecheck_gets_extra_heap_on_a_small_runner(self):
+        workflow = yaml.safe_load(WORKFLOW.read_text())
+        steps = workflow["jobs"]["backend"]["steps"]
+        check = next(step for step in steps if step.get("name") == "Run checks in parallel")
+        with tempfile.TemporaryDirectory(prefix="ci-heap-") as directory:
+            wrapper = Path(directory) / "pnpm"
+            wrapper.write_text(
+                '#!/bin/bash\n'
+                'check="${2:-$1}"\n'
+                'node -p "require(\'node:v8\').getHeapStatistics().heap_size_limit" > "$check.heap"\n'
+            )
+            wrapper.chmod(0o755)
+            subprocess.run(
+                ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", check["run"]],
+                cwd=directory,
+                env={**os.environ, "PATH": f"{directory}:{os.environ['PATH']}",
+                     "NODE_OPTIONS": "--max-old-space-size=2048"},
+                check=True,
+                timeout=10,
+            )
+            heaps = {file.stem: int(file.read_text()) for file in Path(directory).glob("*.heap")}
+            self.assertGreaterEqual(heaps["typecheck"], 4096 * 1024**2)
+            for name in ("lint", "test"):
+                self.assertLess(heaps[name], 2304 * 1024**2)
+
+
 if __name__ == "__main__":
     unittest.main()
