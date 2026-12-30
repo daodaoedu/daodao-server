@@ -8,7 +8,7 @@
 import { Prisma } from '../../generated/prisma';
 import { recordCohortParticipation } from './cohort-activation-evidence.service';
 import { prisma } from './database/prisma.service';
-import { today as taipeiToday } from './cohort-run-state';
+import { day } from './cohort-run-state';
 import { isCoachResourceLockActive } from '../utils/coach-resource-lock';
 import { assertLighthouseCheckinAllowed, canReadPrivateLighthousePractice, canReadLighthouseDraftPractice, isLighthouseCohort } from './cohort-acl.service';
 import { loggerService } from './logging/logger.service';
@@ -47,7 +47,7 @@ import {
 import { enqueuePracticeEmail } from '../queues';
 import { setEntityTags } from './tag.service';
 import { recordView as trackView } from './view-tracking.service';
-import { MS_PER_DAY, inclusiveEndDate } from '../utils/date-utils';
+import { MS_PER_DAY, inclusiveEndDate, taipeiToday } from '../utils/date-utils';
 import { assertChallengeCheckinAllowed, isChallengeCohort } from './challenge-acl.service';
 import { notificationEventService } from './notification-event.service';
 import { NOTIFICATION_TYPES } from '../constants/notification-type';
@@ -99,14 +99,13 @@ export async function createCheckIn(
       throw new ConflictError('此實踐狀態不允許打卡');
     }
 
-    // 用於日期位移與 checkin_date（UTC 零點）
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    // 打卡、開始日限制及首次位移共用同一個台北日曆日。
+    const today = taipeiToday();
 
     // 共同挑戰為固定時段：開始日前不可打卡，也不做提早打卡的日期位移
     assertChallengeCheckinAllowed(await isChallengeCohort(practice.cohort_id), practice.start_date, today);
     // 燈塔場次實踐的期間由場次設定：開始日前不可打卡，也不位移開始日（daodao#544）
-    assertLighthouseCheckinAllowed(isCoachResourceLockActive(practice) && await isLighthouseCohort(practice.cohort_id), practice.start_date, taipeiToday());
+    assertLighthouseCheckinAllowed(isCoachResourceLockActive(practice) && await isLighthouseCohort(practice.cohort_id), practice.start_date, day(today));
 
     // 取得實踐配置用於進度計算（duration_days 為 null 時改用起訖日天數，見 resolveProgressDurationDays）
     const durationDays = resolveProgressDurationDays(practice, 14);
@@ -847,8 +846,7 @@ export async function getCheckInStats(practiceId: number, userId: number): Promi
     });
 
     // Calculate current streak from check-ins
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    const today = taipeiToday();
     const streakInfo = await calculateStreak(practiceId, userId, today);
 
     return {

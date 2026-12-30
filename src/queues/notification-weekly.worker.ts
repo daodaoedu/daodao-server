@@ -10,6 +10,7 @@
  */
 
 import { Worker, Job } from 'bullmq';
+import { taipeiToday } from '../utils/date-utils';
 import { getQueueConnection } from './connection';
 import { loggerService } from '../services/logging/logger.service';
 import { prisma } from '../services/database/prisma.service';
@@ -88,6 +89,8 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
   try {
     const now = new Date();
     const { weekStart, weekEnd } = getWeeklyRange(now);
+    // 事件及發信紀錄用時間戳記，打卡 DATE 則用週一到週日的台北日曆日。
+    const checkinDates = { gte: taipeiToday(weekStart), lte: taipeiToday(weekEnd) };
 
     loggerService.info('[weekly-worker] Week range', {
       jobId: job.id,
@@ -213,7 +216,7 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
                 status: 'active',
                 practice_checkins: {
                   some: {
-                    checkin_date: { gte: weekStart, lte: weekEnd },
+                    checkin_date: checkinDates,
                   },
                 },
               },
@@ -224,7 +227,7 @@ async function processNotificationWeeklyJob(job: Job<NotificationWeeklyJobData>)
             status: true,
             practice_checkins: {
               where: {
-                checkin_date: { gte: weekStart, lte: weekEnd },
+                checkin_date: checkinDates,
               },
               select: { id: true },
             },

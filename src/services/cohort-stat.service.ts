@@ -1,3 +1,5 @@
+import { taipeiToday } from '../utils/date-utils';
+import { day } from './cohort-run-state';
 import { Prisma } from '../../generated/prisma';
 import { prisma } from './database/prisma.service';
 
@@ -19,6 +21,9 @@ const count = (value: bigint | number | undefined): number => Number(value ?? 0)
 
 /** 期間快照指標；打卡逐筆只計所屬實踐起訖內的（daodao#576 FR-015，缺起訖的實踐 BETWEEN NULL 不計） */
 export const computeCohortMetrics = async (cohortId: number, periodStart: Date, periodEnd: Date): Promise<CohortMetrics> => {
+  // DATE 欄位與期間鍵都使用日曆日，不能拿 UTC 午夜當作台北的週界線。
+  const start = day(periodStart);
+  const end = day(periodEnd);
   const [enrollmentRows, practiceRows, checkinRows, tagRows, hourRows, dailyRows, blockerRows, outcomeRows] = await Promise.all([
     prisma.$queryRaw<Array<{ enrolled: bigint; exited: bigint }>>`
       SELECT COUNT(*) FILTER (WHERE status IN ('joined','exited'))::bigint AS enrolled,
@@ -33,7 +38,7 @@ export const computeCohortMetrics = async (cohortId: number, periodStart: Date, 
       SELECT COUNT(pc.id)::bigint AS checkins, COUNT(DISTINCT p.user_id)::bigint AS active_members
       FROM practices p JOIN practice_checkins pc ON pc.practice_id = p.id
       WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
-        AND pc.created_at >= ${periodStart} AND pc.created_at < ${periodEnd}
+        AND pc.checkin_date >= ${start}::date AND pc.checkin_date < ${end}::date
         AND pc.checkin_date BETWEEN p.start_date AND p.end_date
     `,
     prisma.$queryRaw<Array<{ tag: string; count: bigint }>>`
@@ -47,7 +52,7 @@ export const computeCohortMetrics = async (cohortId: number, periodStart: Date, 
       SELECT EXTRACT(HOUR FROM pc.created_at AT TIME ZONE 'Asia/Taipei')::int AS hour, COUNT(*)::bigint AS count
       FROM practices p JOIN practice_checkins pc ON pc.practice_id = p.id
       WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
-        AND pc.created_at >= ${periodStart} AND pc.created_at < ${periodEnd}
+        AND pc.checkin_date >= ${start}::date AND pc.checkin_date < ${end}::date
         AND pc.checkin_date BETWEEN p.start_date AND p.end_date
       GROUP BY hour ORDER BY hour
     `,
@@ -55,7 +60,7 @@ export const computeCohortMetrics = async (cohortId: number, periodStart: Date, 
       SELECT pc.checkin_date AS day, COUNT(*)::bigint AS count
       FROM practices p JOIN practice_checkins pc ON pc.practice_id = p.id
       WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
-        AND pc.created_at >= ${periodStart} AND pc.created_at < ${periodEnd}
+        AND pc.checkin_date >= ${start}::date AND pc.checkin_date < ${end}::date
         AND pc.checkin_date BETWEEN p.start_date AND p.end_date
       GROUP BY pc.checkin_date ORDER BY pc.checkin_date
     `,
@@ -63,7 +68,7 @@ export const computeCohortMetrics = async (cohortId: number, periodStart: Date, 
       SELECT pc.mood, COUNT(*)::bigint AS count
       FROM practices p JOIN practice_checkins pc ON pc.practice_id = p.id
       WHERE p.cohort_id = ${cohortId} AND p.deleted_at IS NULL
-        AND pc.created_at >= ${periodStart} AND pc.created_at < ${periodEnd}
+        AND pc.checkin_date >= ${start}::date AND pc.checkin_date < ${end}::date
         AND pc.checkin_date BETWEEN p.start_date AND p.end_date
         AND pc.mood IN ('give_up','frustrated','bored')
       GROUP BY pc.mood ORDER BY count DESC
@@ -104,8 +109,9 @@ export const upsertCohortSnapshot = async (cohortId: number, kind: 'weekly' | 'f
   });
 };
 
+/** 台北本週一的 DATE 鍵，Prisma 以 UTC 午夜表示。 */
 export const startOfWeekUtc = (now: Date): Date => {
-  const value = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const value = taipeiToday(now);
   const offset = (value.getUTCDay() + 6) % 7;
   value.setUTCDate(value.getUTCDate() - offset);
   return value;
